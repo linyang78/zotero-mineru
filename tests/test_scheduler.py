@@ -1,0 +1,322 @@
+"""Exercise the scheduler thread, queue, cache and HTTP controls without loading a GPU."""
+
+import io
+import json
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from queue import Empty, Queue
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from engine import Jobs
+from server import create_app
+from tests.local_jobs import FakeMonitor
+
+
+class Telemetry(FakeMonitor):
+    def __init__(self):
+        self.external = 0
+        self.dual = threading.Event()
+        self.sampled = threading.Event()
+
+    def sample(self, pids=()):
+        result = super().sample(pids)
+        result["free_mib"] -= self.external
+        if len(pids) == 2:
+            self.dual.set()
+        self.sampled.set()
+        return result
+
+
+class ControlledWorker:
+    def __init__(self, slot, starts):
+        self.pid = 20000 + slot
+        self.starts = starts
+        self.events = Queue()
+        self.closed = threading.Event()
+        self.close_gate = None
+
+    def submit(self, key, source, output, tier):
+        self.starts.put(SimpleNamespace(worker=self, key=key, source=source, output=output))
+
+    def poll(self):
+        try:
+            return self.events.get_nowait()
+        except Empty:
+            return None
+
+    def close(self, force=False):
+        self.forced = force
+        self.closed.set()
+        if self.close_gate:
+            self.close_gate.wait(5)
+
+
+class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = self.root / "settings.json"
+        self.offset = 0
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + self.offset)
+        self.enterContext(patch("scheduler.time", clock))
+        self.starts = Queue()
+        self.monitor = Telemetry()
+        self.jobs = Jobs(self.root / "out", config_path=self.config, monitor=self.monitor,
+                         worker_factory=lambda slot: ControlledWorker(slot, self.starts),
+                         prepare=lambda path: (path, 1, path.read_bytes().startswith(b"heavy")))
+        self.addCleanup(self.jobs.shutdown)
+        self.s = self.jobs.scheduler
+
+    def submit(self, name, priority="normal"):
+        path = self.root / (name + ".pdf")
+        path.write_bytes(name.encode())
+        return self.jobs.submit(path, priority=priority)["id"]
+
+    def advance(self, seconds=0, external=0):
+        with self.s.changed:
+            self.offset += seconds
+            self.monitor.external = external
+            self.monitor.sampled.clear()
+            self.s.next_sample = 0
+            self.s.changed.notify_all()
+        self.assertTrue(self.monitor.sampled.wait(5))
+
+    def take(self, key):
+        task = self.starts.get(timeout=5)
+        self.assertEqual(task.key, key)
+        self.assertEqual(self.jobs.lookup(key)["status"], "running")
+        return task
+
+    def complete(self, task, oom=False):
+        if not oom:
+            for name in ("paper.md", "middle_json.json", "structured_content.json"):
+                (task.output / name).write_bytes(task.source.read_bytes())
+        task.worker.events.put((task.key, 1, "CUDA out of memory" if oom else None, oom))
+        with self.s.changed:
+            self.s.changed.notify_all()
+
+    def warm(self):
+        task = self.take(self.submit("warm"))
+        self.complete(task)
+        self.assertTrue(self.jobs.wait(5))
+        self.advance(5)
+        return task.worker
+
+    def queue_batch(self, names):
+        self.s.control("pause", {})
+        keys = [self.submit(name) for name in names]
+        self.s.cpu.submit(lambda: None).result(5)
+        # Windows' monotonic clock can assign several consecutive jobs the same tick.
+        with self.s.changed:
+            for key in keys:
+                self.s.pending[key].created = self.s.pending[keys[0]].created
+        self.s.control("resume", {})
+        return keys
+
+    def test_priority_and_aging(self):
+        self.s.control("pause", {})
+        old = self.jobs.submit_pdf(io.BytesIO(b"heavy-old"))["id"]
+        bulk = self.submit("bulk", "batch")
+        normal = self.submit("normal")
+        direct = self.submit("direct", "interactive")
+        self.s.cpu.submit(lambda: None).result(5)
+        self.assertEqual([self.jobs.lookup(k)["position"] for k in (direct, normal, bulk, old)], [1, 2, 3, 4])
+        with self.s.changed:
+            self.s.pending[old].created -= 136
+        self.assertEqual(self.jobs.lookup(old)["position"], 1)
+        self.s.control("resume", {})
+        for key in (old, direct, normal, bulk):
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_estimates_prioritize_short_work_and_update_pending(self):
+        self.warm()
+        self.s.prepare = lambda path: (path, 20 if path.read_bytes() == b"long" else 1, False, {"kind": "普通"})
+        long, short = self.queue_batch(["long", "short"])
+        task = self.take(short)
+        before = self.jobs.lookup(long)
+        self.assertEqual(before["pages"], 20)
+        self.assertEqual(before["document_type"], "普通")
+        self.assertGreater(before["estimate_seconds"], self.jobs.lookup(short)["estimate_seconds"])
+        self.advance(2)
+        self.complete(task)
+        task = self.take(long)
+        self.assertGreater(self.jobs.lookup(long)["estimate_seconds"], before["estimate_seconds"])
+        with self.s.changed:
+            status = self.s.status()
+        self.assertEqual(status["completed"], 2)
+        self.assertGreater(status["remaining_seconds"], 0)
+        self.complete(task)
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_duplicate_promotes_without_second_job_or_demotion(self):
+        self.s.control("pause", {})
+        normal = self.submit("normal")
+        shared = self.jobs.submit_pdf(io.BytesIO(b"shared"))["id"]
+        self.assertEqual(self.jobs.lookup(shared)["position"], 2)
+        self.assertEqual(self.submit("shared", "interactive"), shared)
+        self.assertEqual(self.submit("shared", "batch"), shared)
+        self.assertEqual(self.jobs.lookup(shared)["position"], 1)
+        self.s.control("resume", {})
+        for key in (shared, normal):
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+        self.assertTrue(self.starts.empty())
+
+    def test_unverified_serial_and_verified_shared(self):
+        primary = self.warm()
+        first, second = self.queue_batch(["one", "two"])
+        a = self.take(first)
+        self.advance()
+        self.assertEqual(self.jobs.lookup(second)["status"], "queued")
+        with self.s.changed:
+            self.s.profile = {"shared": True}
+            self.s.changed.notify_all()
+        b = self.take(second)
+        self.assertIs(a.worker, primary)
+        self.assertIs(b.worker, primary)
+        self.complete(b)
+        self.complete(a)
+        self.assertTrue(self.jobs.wait(5))
+        for name, key in (("one", first), ("two", second)):
+            self.assertEqual(Path(self.jobs.lookup(key)["markdown"]).read_text(), name)
+
+    def test_heavy_runs_alone_even_with_verified_profile(self):
+        self.s.profile = {"shared": True, "dual": True}
+        self.warm()
+        self.s.control("pause", {})
+        heavy = self.submit("heavy", "interactive")
+        keys = [self.submit(str(i)) for i in range(3)]
+        self.s.cpu.submit(lambda: None).result(5)
+        self.s.control("resume", {})
+        task = self.take(heavy)
+        self.advance()
+        self.assertTrue(all(self.jobs.lookup(k)["status"] == "queued" for k in keys))
+        self.complete(task)
+        for key in keys:
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_external_pressure_drains_second_only(self):
+        self.s.profile = {"dual": True}
+        primary = self.warm()
+        keys = self.queue_batch(["one", "two", "three", "four"])
+        a, b = self.take(keys[0]), self.take(keys[1])
+        self.assertIsNot(a.worker, b.worker)
+        self.assertTrue(self.monitor.dual.wait(5))
+        self.advance(1, external=1500)
+        self.complete(b)
+        self.assertTrue(b.worker.closed.wait(5))
+        self.assertFalse(b.worker.forced)
+        self.assertFalse(primary.closed.is_set())
+        self.complete(a)
+        for key in keys[2:]:
+            task = self.take(key)
+            self.assertIs(task.worker, primary)
+            self.complete(task)
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_emergency_requeues_and_preserves_input(self):
+        task = self.take(self.submit("urgent"))
+        self.advance(external=20000)
+        self.assertTrue(task.worker.closed.wait(5))
+        self.assertTrue(task.worker.forced)
+        with self.s.changed:
+            self.assertTrue(self.s.changed.wait_for(lambda: task.key in self.s.pending, 5))
+        self.assertEqual(self.jobs.lookup(task.key)["status"], "queued")
+        self.advance(31)
+        retry = self.take(task.key)
+        self.assertIsNot(task.worker, retry.worker)
+        self.assertNotEqual(task.output, retry.output)
+        self.assertEqual(retry.source.read_bytes(), b"urgent")
+        self.complete(retry)
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_oom_serializes_retry_and_limits_repeated_failures(self):
+        self.s.profile = {"dual": True, "shared": True}
+        self.warm()
+        keys = self.queue_batch(["one", "two", "three", "four"])
+        a, b = self.take(keys[0]), self.take(keys[1])
+        self.complete(b, oom=True)
+        self.assertTrue(b.worker.closed.wait(5))
+        self.assertTrue(b.worker.forced)
+        self.complete(a)
+        retry = self.take(b.key)
+        self.assertIs(retry.worker, a.worker)
+        self.assertGreater(self.s.serial_until, time.monotonic())
+        with self.assertLogs(level="ERROR"):
+            self.complete(retry, oom=True)
+            for key in keys[2:]:
+                self.complete(self.take(key))
+            self.assertTrue(self.jobs.wait(5))
+        self.assertEqual(self.jobs.lookup(b.key)["error"], "CUDA out of memory")
+        self.assertEqual([self.jobs.lookup(k)["status"] for k in keys], ["done", "error", "done", "done"])
+
+    def test_submission_during_release_survives_until_resume(self):
+        task = self.take(self.submit("one"))
+        gate = task.worker.close_gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.s.control("release", {})
+        self.assertTrue(task.worker.closed.wait(5))
+        new = self.submit("two")
+        with self.s.changed:
+            self.s.pending[new].created = self.s.slots[0].active[task.key].created
+        with self.assertRaises(ValueError):
+            self.s.control("resume", {})
+        gate.set()
+        with self.s.changed:
+            self.assertTrue(self.s.changed.wait_for(lambda: not self.s.releasing, 5))
+        self.assertTrue(self.s.paused)
+        self.assertTrue(all(self.jobs.lookup(k)["status"] == "queued" for k in (task.key, new)))
+        self.s.control("resume", {})
+        for key in (task.key, new):
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_idle_unload_and_cache_does_not_reload(self):
+        primary = self.warm()
+        self.advance(301)
+        self.assertTrue(primary.closed.wait(5))
+        self.assertFalse(primary.forced)
+        self.assertTrue(self.jobs.submit(self.root / "warm.pdf")["cached"])
+        self.assertTrue(self.starts.empty())
+
+    def test_secondary_expires_before_primary(self):
+        self.s.profile = {"dual": True}
+        primary = self.warm()
+        keys = self.queue_batch(["one", "two", "three", "four"])
+        first, second = self.take(keys[0]), self.take(keys[1])
+        self.complete(first)
+        self.complete(second)
+        for key in keys[2:]:
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+        self.advance(31)
+        self.assertTrue(second.worker.closed.wait(5))
+        self.assertFalse(second.worker.forced)
+        self.assertFalse(primary.closed.is_set())
+
+    def test_control_auth_validation_and_persistence(self):
+        client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
+        settings = {"idle_seconds": 45, "secondary_idle_seconds": 10, "max_workers": 1, "reserve_mib": 6144}
+        data = {"action": "configure", **settings}
+        for action in ("pause", "release", "resume", "configure"):
+            self.assertEqual(client.post("/control", json={"action":action}).status_code, 401)
+        self.assertFalse(self.config.exists())
+        client.headers["Authorization"] = "Bearer test"
+        response = client.post("/control", json=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(self.config.read_bytes()), settings)
+        for invalid in ({"action":"configure"}, {"action":"pause", "max_workers":1},
+                        {**data, "max_workers":3}, {**data, "idle_seconds":0}):
+            self.assertEqual(client.post("/control", json=invalid).status_code, 400)
+        self.assertEqual(client.post("/control", json={**data,"idle_seconds":True}).status_code, 422)
+        self.assertEqual(json.loads(self.config.read_bytes()), settings)
+        for action in ("pause", "resume"):
+            status = client.post("/control", json={"action":action}).json()["scheduler"]
+            self.assertEqual(status["paused"], action == "pause")

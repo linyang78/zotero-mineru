@@ -1,0 +1,12 @@
+.venv*/
+.work/
+.local/
+models/
+outputs/
+dist/
+__pycache__/
+*.py[cod]
+.env
+*.log
+.pytest_cache/
+node_modules/

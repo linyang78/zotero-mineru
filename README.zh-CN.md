@@ -1,0 +1,134 @@
+# Zotero MinerU
+
+[English](README.md) · **简体中文** · [下载 Zotero 插件](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi) · [上游项目及许可](REFERENCES.md)
+
+Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接口。默认用 [MinerU](https://github.com/opendatalab/MinerU) 在本机以 Advanced 档识别 PDF 和 CAJ。也可逐批选择 MinerU 官方云端 VLM。插件另提供独立的 Google Gemini Notebook 上传操作。
+
+## 首次使用与设置
+
+先在 Windows 上[部署本机服务](#从源码部署)，然后安装 [1.7.0 或更新的 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi)。仅使用已存在的 Markdown 或 PDF 上传至 Gemini Notebook 时，可以只安装插件和 CLI。
+
+在 Zotero 中打开 **编辑 → 设置 → MinerU**，也可以点击 **工具 → MinerU 与 Gemini Notebook 设置…** 直接进入同一页。
+
+| 设置区域 | 可用操作 |
+| --- | --- |
+| MinerU 本地识别 | 检查服务、切换默认精度、调整空闲卸载秒数与预留显存。精度选择自动保存，调度参数点「应用调度」生效。 |
+| MinerU 官方云端 | 申请或更新官方 API Token。点「保存 Token」后由本机服务使用 Windows DPAPI 加密。仅云端识别需要此项。 |
+| Gemini Notebook | 自动查找或选择 nlm.exe、填写可选配置名、选择默认上传格式。可点「登录 Google 账号」后在浏览器中自行登录，再点「测试连接」查看可用笔记本数量。 |
+
+找不到入口时，先检查插件管理器中的 MinerU Local 版本。服务未启动时，可在项目目录双击 `start.cmd`。新安装的 CLI 若尚未出现在 Zotero 的 PATH 中，可用「选择程序…」手动指定。
+
+## 日常使用
+
+1. 双击 [status.cmd](status.cmd) 查看本机服务状态。它只读取 [健康接口](http://127.0.0.1:18765/health)，不会启动或停止服务。如果未启动，双击 [start.cmd](start.cmd) 并保留服务窗口。重启电脑后也需要这一步。本项目不注册开机自启。
+2. 在 Zotero 的**个人文库**里选中论文或本地 PDF、CAJ 附件，可以多选或按 Ctrl+A。右键选择 **MinerU 识别 PDF / CAJ（本地，跳过已有）**，或 **MinerU 官方云端识别 PDF / CAJ…**。如果菜单被折叠，在插件子菜单里找。
+3. 在原条目下打开 **MinerU Markdown [附件键]**。需要移走或分享时，右键选择 **MinerU 导出 Markdown 和图片…**。导出不要求服务在线。每篇生成独立目录，重名自动避让。
+4. 独立处理可双击 [desktop.cmd](desktop.cmd)，添加文件或文件夹，选择精度后开始。处理文件夹时包含子目录。服务不在线时，客户端会尝试启动它。完成后双击列表行打开结果目录。
+5. 默认空闲 5 分钟自动卸载 GPU 模型，服务仍在线。仿真前可在桌面点 **立即让出 GPU**，确认释放后开始仿真。点 **继续识别** 恢复被暂停的本地任务。双击 [stop.cmd](stop.cmd) 关闭整个空闲服务。运行中的云端任务也会阻止关闭。[调度说明](docs/desktop.md)
+
+**不要直接清理 outputs。** Zotero 保存的是本地链接附件，文件内容不会随 Zotero 同步。移动本项目或在其他电脑使用前，先导出 Markdown 和图片。已识别的同一附件如果手工替换了 PDF 内容，需要移除旧 Markdown 链接后再识别。详情见 [插件说明](zotero/README.md)。
+
+### 官方云端
+
+1. 在 [MinerU 官网](https://mineru.net/apiManage/docs) 的 API 管理页面申请精准解析 Token。在 Zotero 的 **编辑 → 设置 → MinerU → MinerU 官方云端** 输入，或在 [desktop.cmd](desktop.cmd) 点 **云端 Token**。密钥由当前 Windows 账户使用 DPAPI 加密保存在用户主目录 `.mineru-local/cloud.dpapi`。保存后无需重启。不要把密钥发到聊天中或放进 Git。
+2. 从 Zotero 的官方云端菜单或桌面端的 **官方云端 · VLM** 发起。先核对文件和上传权限。只有确认云端操作后，未命中缓存的文件才会发送至 MinerU，可能消耗额度。CAJ 在本机转为 PDF 后发送。官网限每个文件 200 MB、200 页。不得外传的文档请用本地。
+3. 本地 Advanced 和官方 VLM 共用一份结果、图片和 Zotero 链接。已有结果时切换模式会直接复用，保留人工修改。两种模式都不自动向另一端重试。原有本地 Standard 对比档的独立缓存保留。Agentero 和 Gemini Notebook 补识别默认只请求本地，可直接使用同一份已有结果。
+
+云端同样经过本机服务，使用独立的两路网络队列，不需要加载 GPU。暂停队列和让出 GPU 仅控制本地推理，不能撤回已发出的请求。详情见 [官方云端说明](docs/cloud.md)。
+
+### 更新与只读检查
+
+发布页的插件包为 [mineru-local.xpi](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi)。在 Zotero 插件管理器中选择该文件即可更新。从源码构建时使用 `python zotero/build.py` 新生成的 `dist/mineru-local.xpi`。之前生成的未带版本号的包可能仍是旧版。见 [GPU 调度实测](docs/scheduler-1.5.md)。
+
+新版状态窗口显示准备中的提交数、排队数、正在识别的任务数、启动时间和服务代码指纹。准备中的请求可能是同一文档，不能把这三个数相加当作论文总数。队列位置从 1 开始，正在识别的文档单独计数。Zotero 和独立客户端均显示排队位置。
+
+更新服务代码后，若显示版本不同，先等各客户端批次结束，再运行 `stop.cmd`。确认服务已退出后运行 `start.cmd`，用 `status.cmd` 检查代码是否一致。旧版服务无法报告队列时，状态工具会明确提示无法确认。不要据此判定空闲。服务指纹只覆盖服务源码，不核对依赖、模型、客户端或正式安装的插件。
+
+### 命令行
+
+在项目根目录用 PowerShell 运行，可以混合传入多个文件或目录。
+
+```powershell
+.\.venv\Scripts\python.exe client.py 'D:\papers\paper.pdf' 'D:\papers\专题'
+.\.venv\Scripts\python.exe client.py --tier standard 'D:\papers\sample.caj'
+.\.venv\Scripts\python.exe client.py --set-cloud-token
+.\.venv\Scripts\python.exe client.py --provider cloud 'D:\papers\paper.pdf'
+```
+
+## Agentero
+
+桌面端的正文和版面解析都能使用同一个服务。同内容 PDF 在 Advanced 档只需识别一次。Agentero 使用本机令牌和专用地址 `http://127.0.0.1:18765/agentero`。切换配置后重开 Agentero，选择**从 Zotero 迁移**并勾选复制 PDF。普通的**与 Zotero 同步**只更新现有文献相关资料，不会重写已有正文。
+
+[配置、还原和验证步骤](agentero/README.md)说明了如何切换解析器、关闭云端解析故障转移、处理缺失正文和恢复配置。请避免直接执行全库清除，尤其是手动改过 PAPER.md 时。
+
+## Gemini Notebook
+
+这个功能由 **jacob-bd** 维护的 [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) 提供。插件通过 `nlm` 调用登录、笔记本列表和添加来源命令。CLI 由社区维护，项目测试版本为 [v0.21.3](https://github.com/jacob-bd/gemini-notebook-mcp-cli/tree/v0.21.3)。已有安装和登录配置可以直接使用。若未安装且已具备 Git 与 uv，可在 PowerShell 运行以下命令。
+
+```powershell
+uv tool install git+https://github.com/jacob-bd/gemini-notebook-mcp-cli.git@v0.21.3
+nlm login
+nlm notebook list --json
+```
+
+在 Zotero 选择一篇或多篇论文，右键点 **MinerU 上传到 Gemini Notebook…**。按名称搜索并选定目标笔记本，选择 Markdown 或原始 PDF，核对勾选的文件后点 **上传**。每批发送到一个笔记本。按钮旁会显示目标和文件数。可在上传途中停止后续任务。
+
+插件直接调用本机已登录的 `nlm`，读取列表和上传已有文件无需启动 MinerU 服务。选择 Markdown 时，标为「先识别再上传」的文件会先在本机识别并关联附件，需要服务在线。详见[选择笔记本和批量上传](zotero/README.md#gemini-notebook)。
+
+[Google 官方支持列表](https://support.google.com/notebooklm/answer/16215270)包含 PDF 和 Markdown。普通阅读和问答建议直接用原始 PDF，原图与版面保留在同一文件。需要复用 LaTeX、纠正符号、精简内容，或者原 PDF 提取效果不好时，再用校对后的 Markdown。单独上传 Markdown 不会带上本地 images 文件夹，两个版本同时导入也可能产生重复来源。
+
+也可直接使用 CLI。第二行会将文件发送到 Google，仅在有权上传且确定目标时使用。普通识别和导出不会触发上传。
+
+```powershell
+nlm notebook list
+nlm source add '<笔记本 ID>' --file 'D:\导出\论文\论文.md' --wait
+```
+
+## 本机实测
+
+Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确认 Torch 使用 CUDA，VLM 使用 LMDeploy TurboMind。以下是同一服务内的单次热启动实测，计时含解析和结果落盘，排队、传输和缓存命中不计入。
+
+| 样本 | Advanced | Standard | 观察 |
+| --- | ---: | ---: | --- |
+| 12 页英文论文 | 13.66 秒 | 8.45 秒 | 两档都保留了 1–24 号公式 |
+| 15 页双栏公式密集论文 | 24.08 秒 | 33.47 秒 | Advanced 保留 1–43 号。Standard 重复了 39 号，41 号出现大量重复间距指令 |
+
+默认选 Advanced。另两篇 9 页、12 页论文分别为服务重启后的首次解析，耗时 42.88 秒、56.72 秒。不同文档的表格、图中文字和公式复杂度差别很大，不能用单一页速推算整库。测试覆盖 4 篇完整论文共 48 页，另抽取中文学位论文第 28–30 页并测试一份合成 CAJ。没有实测用户真实 CAJ，HN、C8 等格式能力详见 [CAJ 说明](docs/caj.md)。
+
+- 对照了 15 页样本第 4 页的矩阵、分式、角度符号和横线。矩阵的主对角项和相位正负号正确，正文中有一个下标被写成普通字母。公式编号齐全不代表符号全对，科研引用请对照原文。
+- 两轮 Advanced 的公式分块数为 94、88，差异集中在第 7 页。两次编号均完整。Agentero 隔离库均验证了坐标和 ZIP 资源，未对真实库执行清除或迁移。
+- Zotero 10.0.11 临时文库通过右键菜单、实际 GPU 识别、重复跳过和两次图文导出。测试指定了导出目录，未自动操作系统目录选择框。
+- 首次 TurboMind 调优时，可能出现 8320 token 预热请求超长的日志。它来自引擎自身的探测。实测文档任务完成，后续按显卡和引擎版本复用调优文件，重启复测未再出现。若实际任务失败，请检查服务窗口中的错误。
+
+## 从源码部署
+
+需要 Windows x64、兼容 CUDA 13 的 NVIDIA 驱动、[uv](https://docs.astral.sh/uv/) 和足够的磁盘空间。先下载并解压 [源码](https://github.com/linyang78/zotero-mineru/archive/refs/heads/main.zip)，或用 Git 克隆仓库。在项目目录执行以下命令。已有部署无需每次重装。
+
+```powershell
+.\setup.ps1
+.\start.cmd
+```
+
+- 脚本创建 Python 3.12 独立环境，安装 MinerU 4.5.6、PyTorch 2.12.1+cu130 和 LMDeploy 0.18.0。TurboMind 的 Windows 二进制还需要 CUDA 12 运行库，已在项目环境内单独加载。不会切换系统 CUDA。
+- 模型下载子进程禁用代理，使用 Hugging Face 的 [VLM 原始权重](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) 和 [Torch 小模型](https://huggingface.co/opendatalab/MinerU-4.5_models_torch)，完成后调用官方校验。Standard 和 Advanced 共用权重。下载中断后可运行 `.\.venv\Scripts\python.exe download.py` 补齐。参见[上游档位说明](https://opendatalab.github.io/MinerU/zh/usage/tiers/)。
+- 在 Zotero 的 **工具 → 插件 → 齿轮 → 从文件安装插件** 中选 `dist/mineru-local.xpi`。如只需打包，运行 `python zotero/build.py`。
+- 服务只绑定 127.0.0.1。除健康检查外需要用户主目录下的 `.mineru-local/token`。不要上传令牌、Agentero 配置备份、.work、.local、模型及识别结果。使用的上游依赖与模型各自遵循原许可。
+
+## 存储和检查
+
+本机路径接口接受不超过 512 MiB 的绝对路径 PDF 或 CAJ，云端另有上述限制。GPU 队列根据实测和资源选择并发度。结果按档位、类型和内容摘要存入 `outputs/`。每份含 paper.md 和相应图片。本地版面为 middle_json.json、structured_content.json，官方结果保留所返回的 layout.json 和 content_list.json。缓存命中时无需创建新的识别快照。首次识别大于 8 MiB 的文档会再读一遍，写入快照时核对内容。服务重启后，未完成的任务需要重新提交，成功结果保留。
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe -m unittest agentero.test_bridge
+.\.venv\Scripts\python.exe zotero/test.py
+.\.venv\Scripts\python.exe zotero/test.py 'D:\papers\example.pdf'
+.\.venv\Scripts\python.exe -m agentero.test_local 'D:\papers\example.pdf'
+```
+
+最后两步需要运行中的服务，Agentero 测试还需要其 CLI 和含公式、图片的 Advanced 缓存。使用临时文库，原始 PDF 只读。只提交 Git 跟踪的源码与文档，避免把工作区整体打包公开。
+
+
+## 项目引用
+
+感谢 [MinerU](https://github.com/opendatalab/MinerU)、[Zotero](https://github.com/zotero/zotero)、[Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli)、[LMDeploy](https://github.com/InternLM/lmdeploy)、[PyTorch](https://github.com/pytorch/pytorch)、[caj2pdf-rust](https://github.com/rwv/caj2pdf-rust) 和 [Agentero](https://github.com/poco-ai/Agentero)。各组件的用途、测试版本及许可请见[引用与致谢](REFERENCES.md)。本项目为独立开发的集成工具。

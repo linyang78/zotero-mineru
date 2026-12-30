@@ -1,0 +1,33 @@
+// Test code is only appended to the disposable copy of the extension.
+Zotero.uiReadyPromise.then(async () => {
+  const { mode, data, root } = fixture;
+  if (Zotero.DataDirectory.dir !== data || PathUtils.profileDir !== PathUtils.join(root, 'profile')) {
+    throw new Error('Wrong test profile');
+  }
+  const result = { mode, zotero: Zotero.version, checks: [], documents: [] };
+  function check(ok, id, label) {
+    if (result.checks.some(c => c.id === id)) throw new Error('Duplicate check ' + id);
+    result.checks.push({ id, label, pass: !!ok });
+  }
+  try {
+    if (mode !== 'transport') nlm = async () => { throw new Error('Real Gemini Notebook calls disabled'); };
+    const window = Zotero.getMainWindow();
+    await Zotero.Promise.delay(500);
+    check(menuID && !Zotero.Prefs.get('sync.autoSync'), 'I01', '插件已注册，临时配置与临时数据库匹配，自动同步已关闭');
+    if (mode === 'gpu') await qaGpu(window, root, check, result);
+    if (mode === 'ui') await qaUI(window, root, check);
+    if (mode === 'transport') {
+      await qaTransport(window, root, check);
+      await qaSettings(window, check);
+    }
+    if (mode === 'offline') {
+      await qaFiles(window, root, check);
+      await qaNotebook(window, root, check);
+    }
+  }
+  catch (e) {
+    result.error = String(e) + '\n' + e.stack;
+  }
+  await IOUtils.writeUTF8(PathUtils.join(root, 'qa.json'), JSON.stringify(result, null, 2));
+  Zotero.Utilities.Internal.quit();
+});

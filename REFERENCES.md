@@ -1,0 +1,27 @@
+# Upstream projects and attribution · 上游项目与致谢
+
+## Gemini Notebook CLI & MCP Server
+
+**[jacob-bd/gemini-notebook-mcp-cli](https://github.com/jacob-bd/gemini-notebook-mcp-cli)** · [Tested source v0.21.3](https://github.com/jacob-bd/gemini-notebook-mcp-cli/tree/v0.21.3) · [MIT license](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.21.3/LICENSE)
+
+The Gemini Notebook features depend on the community CLI maintained by **Jacob Ben David (jacob-bd) and contributors**. Its `nlm` executable handles browser login, account profiles, notebook discovery, file submission and source naming. Zotero invokes it as a separate process. The project does not bundle the CLI, run an MCP server for uploads, or implement Google's authentication protocol. Refer to the upstream README for installation, security guidance and compatibility changes.
+
+**Gemini Notebook 联动由 Jacob Ben David（jacob-bd）及贡献者维护的 CLI 提供。** 插件调用单独安装的 `nlm` 程序完成浏览器登录、配置选择、读取笔记本、添加来源及命名。插件不打包 CLI，不要求启动 MCP 服务器，也不保存 Google 密码或 Cookie。登录存储、兼容性变化和使用限制请以上游说明为准。
+
+## Processing and integrations · 文档处理与集成
+
+| Project / 项目 | Role / 用途 | Upstream terms / 上游许可 |
+| --- | --- | --- |
+| [OpenDataLab / MinerU](https://github.com/opendatalab/MinerU) | Local parsing via the official Python package 4.5.6 · 本地文档解析、公式及表格识别 | [Project license](https://github.com/opendatalab/MinerU/blob/master/LICENSE.md) |
+| [MinerU Precision API](https://mineru.net/apiManage/docs) | Optional VLM service · 可选的官方云端识别 | Provider terms and quotas · 官方服务条款与额度 |
+| [MinerU2.5-Pro-2605-1.2B](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) and [Torch model bundle](https://huggingface.co/opendatalab/MinerU-4.5_models_torch) | Local model weights · 本地模型权重 | Each model card · 各自模型页面 |
+| [Zotero](https://github.com/zotero/zotero) | Zotero 10 plugin host, menus, preferences and attachment APIs · 插件宿主、菜单、设置与附件接口 | [AGPL-3.0](https://github.com/zotero/zotero/blob/main/COPYING) |
+| [InternLM / LMDeploy](https://github.com/InternLM/lmdeploy) | TurboMind VLM inference · 视觉语言模型推理 | Apache-2.0 |
+| [PyTorch](https://github.com/pytorch/pytorch) | CUDA tensor runtime · GPU 张量计算 | [BSD-style license](https://github.com/pytorch/pytorch/blob/main/LICENSE) |
+| [rwv / caj2pdf-rust](https://github.com/rwv/caj2pdf-rust) | [Windows converter v0.8.1](https://github.com/rwv/caj2pdf-rust/releases/tag/v0.8.1) · 本地 CAJ 转换 | MIT, plus bundled font and component notices · 另见字体和组件许可 |
+| [poco-ai / Agentero](https://github.com/poco-ai/Agentero) | Optional compatibility bridge for the self-hosted MinerU protocol · 可选的自建解析接口适配 | MIT |
+| [astral-sh / uv](https://github.com/astral-sh/uv) | Python environment and package installation · 环境与依赖安装 | Apache-2.0 or MIT |
+
+See [requirements.txt](requirements.txt) for the pinned inference stack. Packages and model weights are obtained separately during setup. Upstream licensing terms apply to the respective components. Mentioning a project does not imply affiliation or endorsement.
+
+具体推理依赖版本见 [requirements.txt](requirements.txt)。安装脚本单独获取依赖与权重。上游项目的许可分别适用于各自组件。本项目为独立集成，不代表上述项目或 Google 官方。

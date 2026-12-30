@@ -1,0 +1,56 @@
+<div xmlns="http://www.w3.org/1999/xhtml" id="mu-prefs" onload="Zotero.MinerULocal.initPreferences(this)">
+  <style>
+    #mu-prefs { max-width: 720px; font: menu; font-size: 14px; }
+    #mu-prefs section { border-top: 1px solid color-mix(in srgb, CanvasText 18%, transparent); padding: 12px 0; }
+    #mu-prefs h2 { font-size: 16px; margin: 0 0 8px; }
+    #mu-prefs p { line-height: 1.55; margin: 6px 0; }
+    #mu-prefs .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    #mu-prefs .grow { flex: 1; min-width: 160px; }
+    #mu-prefs input, #mu-prefs select, #mu-prefs button { padding: 5px 9px; border-radius: 5px; font: inherit; }
+    #mu-prefs select { padding-inline-end: 24px; }
+    #mu-prefs input[type="number"] { width: 82px; }
+    #mu-prefs [role="status"] { overflow-wrap: anywhere; color: light-dark(#126145, #90dfbb); }
+    #mu-prefs [data-error="true"] { color: light-dark(#ac2820, #ffb2ac); }
+    #mu-prefs .primary { color: white; background: #145eac; border: 1px solid #145eac; }
+    #mu-prefs button:disabled { opacity: .6; }
+  </style>
+  <section>
+    <h2>MinerU 本地识别</h2>
+    <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh">检查服务</button>
+      <label for="mu-tier">默认精度</label>
+      <select id="mu-tier"><option value="advanced">高精度 Advanced</option><option value="standard">均衡 Standard</option></select>
+    </div>
+    <p id="mu-health" role="status">正在检查本机服务…</p>
+    <div class="row">
+      <label for="mu-idle">空闲卸载（秒）</label><input type="number" id="mu-idle" min="30" max="3600" disabled="disabled"/>
+      <label for="mu-reserve">预留显存（MiB）</label><input type="number" id="mu-reserve" min="4096" max="16384" disabled="disabled"/>
+      <button id="mu-apply" disabled="disabled">应用调度</button>
+    </div>
+    <p>调度设置对本机所有客户端生效。右键选择本地识别时不会上传文档。</p>
+  </section>
+  <section>
+    <h2>MinerU 官方云端</h2>
+    <p>仅右键选择官方云端并确认后才会上传文件。Token 由本机服务用当前 Windows 账户加密保存。</p>
+    <div class="row">
+      <input type="password" id="mu-token" class="grow" placeholder="输入新的官方 API Token" aria-label="官方 API Token" autocomplete="off"/>
+      <button class="primary" id="mu-save-token">保存 Token</button><button id="mu-api">申请 Token</button>
+    </div>
+    <p id="mu-cloud" role="status"></p>
+  </section>
+  <section>
+    <h2>Gemini Notebook</h2>
+    <p>通过 Gemini Notebook CLI 连接 Google 账号。登录时请在浏览器中自行完成验证。</p>
+    <div class="row">
+      <label for="mu-path">nlm.exe</label><input id="mu-path" class="grow" placeholder="自动查找" readonly="readonly"/>
+      <button id="mu-browse">选择程序…</button><button id="mu-auto">自动查找</button>
+    </div>
+    <div class="row">
+      <label for="mu-profile">CLI 配置名</label><input id="mu-profile" class="grow" placeholder="留空使用默认账号" autocomplete="off"/>
+      <label for="mu-format">默认格式</label>
+      <select id="mu-format"><option value="md">Markdown</option><option value="pdf">原始 PDF</option></select>
+    </div>
+    <div class="row"><button id="mu-save">保存设置</button><button id="mu-login">登录 Google 账号</button>
+      <button id="mu-check" class="primary">测试连接</button><button id="mu-help">CLI 项目与安装说明</button></div>
+    <p id="mu-result" role="status">测试连接仅读取笔记本列表，不会提交文件。</p>
+  </section>
+</div>
