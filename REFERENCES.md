@@ -26,6 +26,7 @@ Version 1.13.0 checks the active profile with `nlm login --check` and uses `note
 | [astral-sh / uv](https://github.com/astral-sh/uv) | Python environment and package installation · 环境与依赖安装 | Apache-2.0 or MIT |
 | [Uvicorn](https://github.com/encode/uvicorn) and [FastAPI](https://github.com/fastapi/fastapi) | Loopback service, including candidate health checks · 本地服务与候选版本验证 | BSD-3-Clause and MIT |
 | [SQLite](https://www.sqlite.org/copyright.html) | Private job history through Python's sqlite3 module · 任务记录与恢复 | Public domain |
+| [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | Page import for local parsing and isolated page rendering for cloud requests · 本地选页及云端页图隔离 | [PDFium and binding licenses](https://github.com/pypdfium2-team/pypdfium2#licensing) |
 | [ReportLab](https://pypi.org/project/reportlab/) and [Pillow](https://python-pillow.org/) | Synthetic calibration documents · 合成校准样本 | BSD and HPND |
 | [Python standalone builds](https://github.com/astral-sh/python-build-standalone) | CPython for managed Windows environments via uv · uv 托管环境的 Python 运行时 | [Licensing](https://gregoryszorc.com/docs/python-build-standalone/main/running.html) |
 | [ModelScope](https://www.modelscope.cn/) | Optional model download source · 可选的模型下载来源 | Model card and platform terms · 模型卡与平台条款 |

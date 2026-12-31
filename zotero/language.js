@@ -28,6 +28,21 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '请明确确认云端页码范围。': 'Confirm the cloud page range explicitly.',
+  '无法读取选定页面。': 'Cannot read the selected pages.',
+  '请选择本机 PDF 或 CAJ。': 'Choose a local PDF or CAJ.',
+  '请选择有效的起止页码。': 'Choose a valid page range.',
+  '页面尺寸异常，无法安全渲染。': 'Invalid page size. Rendering blocked.',
+  '页面像素格式异常。': 'Unexpected page pixel format.',
+  '选中页渲染后超过 200 MB，请缩小范围。': 'Rendered pages exceed 200 MB. Select fewer pages.',
+  '源文件为空或超过 512 MiB。': 'The source is empty or larger than 512 MiB.',
+  '源文件已变化，请重新确认页码。': 'The source changed. Review the page range again.',
+  'CAJ 转换失败，请检查转换器和源文件。': 'CAJ conversion failed. Check the converter and the source file.',
+  '页码超出原文范围。': 'Page number outside the document.',
+  '截取页数不匹配。': 'Extracted page count mismatch.',
+  '无法读取或截取选中页。': 'Could not extract the selected pages.',
+  '解析方式或源文件摘要无效。': 'Invalid provider or document digest.',
+  '官方云端每次最多选择 200 页。': 'Select at most 200 pages for MinerU Cloud.',
   '正在校准': 'Calibrating',
   '正在校准 GPU': 'Calibrating the GPU',
   '正在校准 GPU，请完成或取消校准后再操作。': 'Finish or cancel calibration first.',

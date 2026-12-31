@@ -45,6 +45,10 @@ async function startup({ id }) {
       onCommand(event) { return showStorageDialog(event.target.ownerGlobal); }
     }, {
       menuType: 'menuitem',
+      onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 质量检查与局部识别…', 'MinerU Quality and Page Review…')); },
+      onCommand(event) { return showReview(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
       onShowing(_, { menuElem, setEnabled }) {
         menuElem.setAttribute('label', tr('停止 MinerU 云端批次…', 'Stop MinerU Cloud Batch…'));
         setEnabled(!!cloudBatch && !cloudBatch.stop);
@@ -61,6 +65,7 @@ function shutdown() {
   endBatchLease();
   taskDialog?.close();
   storageDialog?.close();
+  reviewDialog?.close();
   notebookDialog?.close();
   if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
   delete Zotero.MinerULocal;
@@ -209,6 +214,7 @@ async function taskRequest(route, body) {
     body: body && JSON.stringify(body), logBodyLength: 0, responseType: 'json', successCodes: false,
     anon: true, dontCache: true, followRedirects: false, timeout: 60000, errorDelayMax: 0
   }).catch(() => null);
+  if (route === '/pages' && xhr?.status === 404) throw new ServiceError(tr('局部识别需要服务 1.15.0 或更高版本。', 'Page parsing requires service 1.15.0 or later.'));
   if (xhr?.status === 404) throw new ServiceError(tr('请检查任务是否存在，任务中心需要服务 1.12.0 或更高版本。',
     'Check that the job exists. Task Center requires service 1.12.0 or later.'));
   if (xhr?.status !== 200 || !xhr.response) throw new ServiceError(

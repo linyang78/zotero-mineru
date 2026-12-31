@@ -106,7 +106,8 @@ function showTaskCenter(window) {
 
   function showJob(job) {
     const row = element('tr');
-    const name = job.path?.split(/[\\/]/).pop() || 'Agentero';
+    const name = job.page_range ? tr('局部识别 · 页 ', 'Review · pp. ') + job.page_range.join('–')
+      : job.path?.split(/[\\/]/).pop() || 'Agentero';
     const file = element('td', name);
     file.title = job.path || name;
     const cloud = job.provider === 'cloud';

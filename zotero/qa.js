@@ -31,6 +31,9 @@ Zotero.uiReadyPromise.then(async () => {
       await qaAttachment(window, root, check);
       await qaStorage(window, root, check);
       await qaStorageDialog(window, root, check);
+      await qaQuality(window, root, check);
+      await qaPageChanges(window, root, check);
+      await qaReview(window, root, check);
     }
   }
   catch (e) {

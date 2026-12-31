@@ -101,6 +101,14 @@ For existing attachments, select a scope and action, then **Scan and Preview**. 
 
 **Keep the outputs directory.** Linked file contents do not sync through Zotero. Export before moving the service folder. Uploading Markdown alone does not transfer the local images directory. Choose PDF for the original figures and page layout. Review important equations against the original document.
 
+### Check quality and reprocess pages
+
+Select one parsed document and open **Tools → MinerU Quality and Page Review**. Check suspected equation, numbering, image, table, blank page, repeated text and column-order problems against the source. The flags are heuristics, not an accuracy score. Missing or unreliable page boundaries disable page replacement.
+
+With service 1.15.0 or later, choose one page or a contiguous range and explicitly select local or cloud parsing. Local extraction keeps the selected PDF pages. Cloud extraction creates a new PDF from the selected page images only, without annotations, forms, embedded files or the original text layer. Review permission and quota before confirming. CAJ conversion runs locally first.
+
+Review differences before saving. Correct a single page in the candidate field, or review multiple pages as a read-only candidate. Only the selected range is replaced. Preserve the manual edits you want in that range. An external change blocks the save. Undo restores the previous save from this Zotero profile. Keep the private `mineru-undo-*.json` files and the adjacent `mineru_pages.json` page map. Export after editing to share the revised version.
+
 ## Task Center and recovery
 
 With the 1.12.0 service, open **Tools → MinerU Task Center**. Scan the selected items for missing Markdown. Review active tasks and the latest 200 results, prioritize or cancel work, retry failures and reprocess a document. The service backs up the previous output before replacing it. If a retry finishes without a Zotero link, run the original parse command again to attach the cached result.

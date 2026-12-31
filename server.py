@@ -18,6 +18,7 @@ import caj
 import cloud
 from agentero.bridge import create_router
 from engine import Jobs, ROOT, TOKEN, Tier, Priority
+from review_pages import submit_pages
 from status import identity, service_build
 
 BUILD = service_build()
@@ -31,6 +32,16 @@ class Input(BaseModel):
     tier: Tier = "advanced"
     priority: Priority = "normal"
     provider: Literal["local", "cloud"] = "local"
+
+
+class PageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: Path
+    source_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    start: int = Field(strict=True, ge=1)
+    end: int = Field(strict=True, ge=1)
+    provider: Literal["local", "cloud"]
+    confirm_cloud: bool = Field(default=False, strict=True)
 
 
 class Control(BaseModel):
@@ -192,6 +203,17 @@ def create_app(jobs, token, gpu, *, install_id=None):
             return jobs.submit(doc.path, doc.tier, doc.priority)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/pages", dependencies=[Depends(auth), Depends(submission)])
+    def pages(doc: PageRequest):
+        if (doc.provider == "cloud") != doc.confirm_cloud:
+            raise HTTPException(400, "请明确确认云端页码范围。")
+        try:
+            return submit_pages(jobs, doc.path, doc.start, doc.end, doc.provider, doc.source_hash)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(400, "无法读取选定页面。") from exc
 
     @app.get("/jobs", dependencies=[Depends(auth)])
     def history(response: Response):

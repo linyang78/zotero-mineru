@@ -13,9 +13,12 @@ from desktop import SchedulerPanel
 from desktop_locale import Language, save_language, selected_language
 
 
-def tearDownModule():
-    # Collect Tk callbacks on the GUI thread before the concurrent engine tests start.
-    gc.collect()
+def setUpModule():
+    # A scheduler thread must never collect a prior test's Tcl interpreter.
+    if gc.isenabled():
+        gc.disable()
+        unittest.addModuleCleanup(gc.enable)
+    unittest.addModuleCleanup(gc.collect)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows desktop")

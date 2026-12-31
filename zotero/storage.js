@@ -1,6 +1,6 @@
 // One journal per Zotero profile. Keep originals and edits outside the cleanup set.
 let storageWrites = Promise.resolve();
-const STORAGE_MAPS = ['middle_json.json', 'structured_content.json', 'layout.json', 'content_list.json', 'cloud.json'];
+const STORAGE_MAPS = ['middle_json.json', 'structured_content.json', 'layout.json', 'content_list.json', 'cloud.json', 'mineru_pages.json'];
 
 function storageWrite(fn) {
   const result = storageWrites.then(fn);

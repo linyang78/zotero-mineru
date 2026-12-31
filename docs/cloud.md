@@ -4,6 +4,8 @@
 
 ## 使用
 
+局部识别从 1.15.0 开始支持。此操作会在本机以最高 300 dpi、长边不超过 4096 像素渲染选中页，再生成仅含所选图像的 PDF。不会发送未选页的 PDF 对象。像素中的可见内容仍会发给服务商。批注和表单可能不显示。整份云端识别仍上传原 PDF 或 CAJ 转换结果。两种入口都需逐批确认。
+
 在 [MinerU 精准解析 API 文档](https://mineru.net/apiManage/docs) 对应的 API 管理页申请 Token。在 Zotero 的 **编辑 → 设置 → MinerU** 里使用「保存 Token」，也可通过 [desktop.cmd](../desktop.cmd) 的 **云端 Token** 按钮输入，或在交互式 PowerShell 运行 `.\.venv\Scripts\python.exe client.py --set-cloud-token`。本地访问令牌与官方 Token 用途不同。官方密钥仅以 Windows DPAPI 密文保存在当前账户的 `.mineru-local/cloud.dpapi`，重新输入即可更新。状态页只能判断密钥文件是否存在，首次实际请求才能验证权限。
 
 | 入口 | 本地 | 官方云端 |

@@ -114,7 +114,8 @@ def run(mode):
         scripts.append("qa_gpu.js")
     elif mode == "offline":
         scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js", "qa_sync.js",
-                        "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js"])
+                        "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js",
+                        "qa_quality.js", "qa_page_changes.js", "qa_review.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

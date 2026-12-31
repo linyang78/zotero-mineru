@@ -222,7 +222,8 @@ class Jobs:
             raise ValueError("原文件不可用，请检查源文件。")
         with path.open("rb") as src:
             return self._submit(src, path.suffix.lower(), state["tier"], state["priority"], state["provider"],
-                                path=state["path"], expected=state["id"], force=force, pinned=state.get("pinned", False))
+                                path=state["path"], expected=state["id"], force=force, pinned=state.get("pinned", False),
+                                page_range=state.get("page_range"))
 
     def lookup(self, job_id):
         with self.lock:
@@ -248,7 +249,7 @@ class Jobs:
             self.record(state)
             return self._snapshot(state)
 
-    def _reuse(self, job_id, dest, priority, provider, path, force):
+    def _reuse(self, job_id, dest, priority, provider, path, force, page_range):
         prev = self.jobs.get(job_id)
         if prev and prev["status"] in ("queued", "running"):
             if prev.get("provider", "local") != provider:
@@ -267,13 +268,15 @@ class Jobs:
             state = dict(id=job_id, markdown=str(dest / "paper.md"), error=None, status="done", cached=True)
             state.update(provider="cloud" if remote else "local", tier=job_id.split("-")[0],
                          priority=priority, path=path or (prev or {}).get("path", ""))
+            if page_range and not state["path"]:
+                state["page_range"] = list(page_range)
             if prev and prev["status"] == "done":
                 state.update({k: prev[k] for k in ("pages", "seconds") if k in prev})
             self.jobs[job_id] = state
             self.record(state)
             return self._snapshot(state)
 
-    def submit(self, path: Path, tier: Tier = "advanced", priority: Priority = "normal", *, provider="local"):
+    def submit(self, path: Path, tier: Tier = "advanced", priority: Priority = "normal", *, provider="local", page_range=None):
         if provider not in ("local", "cloud"):
             raise ValueError("未知解析方式。")
         if provider == "cloud" and tier != "advanced":
@@ -283,12 +286,14 @@ class Jobs:
                 or not path.is_file() or not 0 < path.stat().st_size <= MAX_BYTES):
             raise ValueError("需要本机 PDF 或 CAJ 文件的绝对路径，大小不能超过 512 MiB。")
         with path.open("rb") as src:
-            return self._submit(src, ext, tier, priority, provider, path=str(path))
+            return self._submit(src, ext, tier, priority, provider, path="" if page_range else str(path),
+                                page_range=page_range)
 
     def submit_pdf(self, stream: BinaryIO):
         return self._submit(stream, ".pdf", "advanced", "agentero")
 
-    def _submit(self, src, ext, tier, priority, provider="local", *, path="", expected=None, force=False, pinned=False):
+    def _submit(self, src, ext, tier, priority, provider="local", *, path="", expected=None, force=False, pinned=False,
+                page_range=None):
         size = src.seek(0, os.SEEK_END)
         if not 0 < size <= MAX_BYTES:
             raise ValueError("文件为空或超过 512 MiB。")
@@ -304,7 +309,7 @@ class Jobs:
             raise ValueError("源文件已变化，请核对后作为新文件提交。")
         dest = self.output / job_id
         with self.lock:
-            if existing := self._reuse(job_id, dest, priority, provider, path, force):
+            if existing := self._reuse(job_id, dest, priority, provider, path, force, page_range):
                 return existing
         if self.scheduler.cloud_only:
             if provider != "cloud":
@@ -327,13 +332,22 @@ class Jobs:
                         raise ValueError("文件在读取期间发生变化，请重新提交。")
             with self.lock:
                 # Another submitter may have queued the same content while we copied it.
-                existing = self._reuse(job_id, dest, priority, provider, path, force)
+                existing = self._reuse(job_id, dest, priority, provider, path, force, page_range)
                 if existing is None:
                     state = dict(id=job_id, markdown=None, error=None, status="queued", cached=False, path=path,
                                  provider=provider, tier=tier, priority=priority, force=force, pinned=pinned)
-                    if self.store and not path:
-                        self.store.keep_stream(job_id, source)
-                    self.record(state, required=True)
+                    if page_range:
+                        state["page_range"] = list(page_range)
+                    snapshot = self.store.snapshot(job_id) if self.store and not path and provider == "local" else None
+                    created = snapshot and not snapshot.exists()
+                    try:
+                        if snapshot:
+                            self.store.keep_stream(job_id, source)
+                        self.record(state, required=True)
+                    except OSError:
+                        if created:
+                            snapshot.unlink(missing_ok=True)
+                        raise
                     if provider == "cloud":
                         state.update(provider="cloud", wait_reason="等待云端提交")
                         future = self.cloud_pool.submit(self._cloud_job, state, temp, source, dest)
