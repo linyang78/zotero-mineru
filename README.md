@@ -89,7 +89,15 @@ Use **Retry file** for a confirmed failure. If a source was renamed, removed or 
 | MinerU: Export Markdown and Images… | Copy the Markdown and its images to a directory per paper. Repeated exports use unique names. The service can be offline. |
 | MinerU: Upload to Gemini Notebook… | Search and choose one destination, verify the selected files and format, then click **Upload**. You can stop pending uploads. Missing Markdown can be generated locally after confirmation. |
 
-Each source gets a linked Markdown attachment. Standalone sources use related items. Local Advanced and cloud VLM reuse the same output. Switching modes does not reprocess an already linked paper. The local Standard tier retains a separate service cache for comparison. Group libraries do not support Zotero linked-file attachments.
+By default each source gets a linked Markdown attachment. Standalone sources use related items. Local Advanced and cloud VLM reuse the same output. Switching modes does not reprocess an already linked paper. The local Standard tier retains a separate service cache for comparison. Group libraries do not support Zotero linked-file attachments.
+
+### Markdown storage and repair
+
+Open **Tools → MinerU Markdown Storage**. For new results, keep the service link, choose a permanent custom folder or store a copy in your personal Zotero library. Stored attachments can be uploaded by Zotero file sync according to your settings. Relative images were tested locally. Cross-device image sync is unverified. Choose linked storage for local-only files.
+
+For existing attachments, select a scope and action, then **Scan and Preview**. Review sizes, missing files, changed inputs and edits. Confirm only the rows you want to change. Migration copies and verifies Markdown, local images and available layout data before changing the original attachment. A custom or stored copy can diverge from the service cache. The old location is kept.
+
+**Repair broken links** needs a copy matching the recorded digest. **Restore previous links** requires both copies to be unchanged since the move. Review conflicts manually. Cleanup only covers verified temporary staging files. Keep the private `zotero-mineru-storage.json` in your profile. It records paths and hashes. Legacy attachments may lack a baseline.
 
 **Keep the outputs directory.** Linked file contents do not sync through Zotero. Export before moving the service folder. Uploading Markdown alone does not transfer the local images directory. Choose PDF for the original figures and page layout. Review important equations against the original document.
 

@@ -22,6 +22,8 @@
 
 每份原附件只挂接一个 Markdown。本地和官方云端共用这个附件，重复选择不新增副本、不重写已完成的结果。切换模式不会强制重跑。Gemini Notebook 为另一个独立功能，识别不会自动触发 Gemini Notebook 上传。
 
+在 **工具 → MinerU Markdown 存储** 中选择新附件的默认位置、检查已有附件、复制并切换关联或恢复上一次关联。请先预览文件状态和目标路径。仅支持个人文库。链接文件不通过 Zotero 同步，内部附件遵循 Zotero 文件同步设置，跨设备配图尚未实测。详见[存储与修复](../README.zh-CN.md#markdown-存储与修复)。
+
 ## Gemini Notebook
 
 使用 [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli)，由 jacob-bd 维护。已测试 0.21.3。请按[安装说明](../README.zh-CN.md#gemini-notebook)配置。默认从用户本地 bin 目录和 PATH 检测 nlm.exe。可以在设置页指定路径和可选的 CLI 配置名。先点「保存设置」，再点「测试连接」。

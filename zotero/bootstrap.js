@@ -41,6 +41,10 @@ async function startup({ id }) {
       onCommand(event) { return showTaskCenter(event.target.ownerGlobal); }
     }, {
       menuType: 'menuitem',
+      onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU Markdown 存储…', 'MinerU Markdown Storage…')); },
+      onCommand(event) { return showStorageDialog(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
       onShowing(_, { menuElem, setEnabled }) {
         menuElem.setAttribute('label', tr('停止 MinerU 云端批次…', 'Stop MinerU Cloud Batch…'));
         setEnabled(!!cloudBatch && !cloudBatch.stop);
@@ -56,6 +60,7 @@ async function startup({ id }) {
 function shutdown() {
   endBatchLease();
   taskDialog?.close();
+  storageDialog?.close();
   notebookDialog?.close();
   if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
   delete Zotero.MinerULocal;
@@ -73,7 +78,8 @@ function children(item) {
 }
 
 function sourceKey(item) {
-  return item && item.isLinkedFileAttachment() && !item.deleted && /\.md$/i.test(item.attachmentFilename)
+  return item && item.isFileAttachment() && !item.deleted && /\.md$/i.test(item.attachmentFilename)
+    && (item.isLinkedFileAttachment() || item.attachmentLinkMode === Zotero.Attachments.LINK_MODE_IMPORTED_FILE)
     && item.getField('title').match(MARKER)?.[1];
 }
 
@@ -227,6 +233,10 @@ async function submitRecognition(source, batch) {
   const old = linked(source);
   const oldPath = old?.getFilePath();
   if (old && await fileVersion(await old.getFilePathAsync())) return false;
+  if (old && (old.isStoredFileAttachment() || (await storageRecords()).records[old.key]?.previous)) {
+    throw new Error(tr('迁移后的附件缺失，请先下载或在工具菜单的 Markdown 存储中预览修复。',
+      'Migrated attachment missing. Download it or preview a repair in Tools → MinerU Markdown Storage.'));
+  }
   const path = await source.getFilePathAsync();
   const version = await fileVersion(path);
   if (!version) throw new Error(tr('源文件缺失或为空，请先下载。', 'Source file missing or empty. Download it first.'));
@@ -298,6 +308,7 @@ async function checkRecognition(task, batch) {
   }
   if (old) {
     await old.relinkAttachmentFile(file);
+    await registerStorage(source, old);
     return state;
   }
   const md = await Zotero.Attachments.linkFromFile({
@@ -314,6 +325,7 @@ async function checkRecognition(task, batch) {
       await md.save();
     });
   }
+  await registerStorage(source, md);
   return state;
 }
 
@@ -350,10 +362,10 @@ async function exportMarkdown(md, folder) {
   return true;
 }
 
-async function chooseExportFolder(window) {
+async function chooseExportFolder(window, title = tr('选择 Markdown 导出目录', 'Choose a Markdown export folder')) {
   const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs');
   const fp = new FilePicker();
-  fp.init(window, tr('选择 Markdown 导出目录', 'Choose a Markdown export folder'), fp.modeGetFolder);
+  fp.init(window, title, fp.modeGetFolder);
   return await fp.show() === fp.returnOK ? fp.file : null;
 }
 
