@@ -49,6 +49,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
         #mw-paper { padding:12px; background:var(--paper); }
         #mw-sheet { position:relative; width:max-content; margin:auto; background:white; box-shadow:0 1px 6px #0b1e3433; }
         #mw-canvas { display:block; }
+        #mw-canvas[data-selecting="true"] { cursor:crosshair; touch-action:none; }
         #mw-marker { position:absolute; pointer-events:none; box-sizing:border-box; background:#ffcb325e; outline:2px solid #cf7800; outline-offset:2px; border-radius:2px; }
         #mw-placeholder { padding:32px 20px; color:var(--muted); text-align:center; }
         #mw-markdown { padding:18px 22px 30px; font-size:15px; line-height:1.7; overflow-wrap:anywhere; }
@@ -56,6 +57,11 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
         #mineru-workspace #mw-editor:focus-visible { outline-offset:-2px; }
         #mw-diff { max-height:42%; padding:10px 14px; border-top:1px solid var(--line); overflow:auto; }
         #mw-diff pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 8px; padding:6px; font:13px/1.5 Consolas,monospace; }
+        #mw-formula-panel { padding:12px 16px; max-height:40%; overflow:auto; background:var(--base); border-bottom:1px solid var(--line); }
+        #mw-formula-panel .mw-tools { flex-wrap:wrap; margin:8px 0; }
+        #mw-formula-original { white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0; font:14px/1.5 Consolas,monospace; }
+        #mw-formula-math, #mw-candidate-math { overflow:auto; font-size:18px; padding:4px 0; }
+        #mw-region[aria-pressed="true"] { background:var(--tint); color:var(--accent); border-color:var(--accent); }
         #mw-old { background:color-mix(in srgb,#e55555 13%,transparent); }
         #mw-new { background:color-mix(in srgb,#10ae65 13%,transparent); }
         #mw-footer { padding:9px 18px 11px; font-size:13px; }
@@ -106,6 +112,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
           <div class="mw-tools mw-bar">
             <strong id="mw-heading-md">Markdown</strong>
             <span id="mw-mode"></span>
+            <button id="mw-formula" hidden="hidden" data-en="Review equation">校对公式</button>
             <button id="mw-undo" data-en="Undo Save…">撤销保存…</button>
             <button id="mw-edit" class="mw-primary" data-en="Edit" aria-keyshortcuts="Control+e">编辑</button>
             <button id="mw-discard" hidden="hidden" data-en="Cancel">取消</button>
@@ -113,11 +120,23 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
             <button id="mw-save" class="mw-primary" hidden="hidden" data-en="Save…" aria-keyshortcuts="Control+s">保存…</button>
           </div>
           <div id="mw-markdown" tabindex="0" aria-labelledby="mw-heading-md"></div>
+          <section id="mw-formula-panel" hidden="hidden">
+            <strong id="mw-formula-title"></strong>
+            <div id="mw-formula-math"></div>
+            <pre id="mw-formula-original"></pre>
+            <div class="mw-tools">
+              <button id="mw-auto" data-en="Use detected box">使用定位框</button>
+              <button id="mw-region" aria-pressed="false" data-en="Draw on PDF">在原页框选</button>
+              <button id="mw-recognize" data-en="Reprocess box locally">本地识别选区</button>
+            </div>
+            <label for="mw-editor" data-en="Edit LaTeX below, without delimiters. The original number is retained.">在下方校对 LaTeX，不含定界符。保存时保留原公式编号。</label>
+          </section>
           <textarea id="mw-editor" hidden="hidden" spellcheck="false" aria-label="编辑 Markdown" data-en-label="Edit Markdown"></textarea>
           <section id="mw-diff" hidden="hidden">
             <strong id="mw-diff-label"></strong>
             <div data-en="− Original">− 原文</div><pre id="mw-old"></pre>
             <div data-en="+ Edited">+ 修改后</div><pre id="mw-new"></pre>
+            <div id="mw-candidate-math" hidden="hidden"></div>
           </section>
         </section>
       </div>
@@ -133,6 +152,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
   const markdown = get('markdown'), editor = get('editor'), page = get('page');
   let doc, viewer, number = 1, zoom = 1, working = false, editing = false;
   let initial = '', compared = null, pdfWidth = 0, resizeTimer;
+  let equation, region, drawing = false, anchor;
   const pdf = () => /\.pdf$/i.test(doc?.sourcePath || '');
   const mismatch = () => doc?.mapped && viewer && viewer.count !== doc.pages.length;
   const mapped = () => doc?.mapped && !doc.problem && !mismatch();
@@ -154,14 +174,22 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     get('fit').disabled = working || !viewer;
     get('fit').textContent = Math.round(zoom*100) + '%';
     get('edit').hidden = get('undo').hidden = markdown.hidden = editing;
+    get('formula').hidden = !equation || editing;
+    get('formula').disabled = working || !validEquation();
+    get('formula-panel').hidden = !(editing && equation);
+    get('region').disabled = working || get('sheet').hidden;
+    get('region').setAttribute('aria-pressed', String(drawing));
+    canvas.dataset.selecting = String(drawing);
+    get('auto').disabled = working || !validBox(equation?.bbox);
+    get('recognize').disabled = working || drawing || !region || !validEquation();
     get('edit').disabled = locked || !!doc?.problem || !!mismatch();
     get('undo').disabled = get('edit').disabled || !doc?.canUndo;
     get('discard').hidden = get('preview').hidden = get('save').hidden = editor.hidden = !editing;
     get('discard').disabled = editor.readOnly = working;
-    get('preview').disabled = working || !dirty() || !editor.value.trim();
+    get('preview').disabled = working || drawing || !dirty() || !editor.value.trim() || (!!equation && !validEquation());
     get('save').disabled = get('preview').disabled || compared !== editor.value;
     get('close').disabled = working;
-    get('mode').textContent = editing ? tr('编辑中', 'Editing') : !doc ? '' :
+    get('mode').textContent = equation ? '' : editing ? tr('编辑中', 'Editing') : !doc ? '' :
       mapped() ? tr('同步翻页', 'Page sync') : tr('整篇', 'Full text');
   }
   async function perform(fn, exclusive = false) {
@@ -184,19 +212,74 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
       formulas:doc.pages.flatMap(p => p.formulas), issues:doc.pages.flatMap(p => p.issues)
     };
   }
-  function locate(formula) {
-    marker.hidden = true;
-    const box = formula.bbox;
-    if (!mapped() || !viewer || get('sheet').hidden || !Array.isArray(box) || box.length !== 4 ||
-        !box.every(n => Number.isFinite(n) && n >= 0 && n <= 1) || box[2] <= box[0] || box[3] <= box[1]) {
-      return message(tr('缺少可靠坐标，请在原文核对。', 'No reliable coordinates. Check the source manually.'));
-    }
+  function validEquation() {
+    if (!equation || !mapped() || !viewer || get('sheet').hidden) return false;
+    const p = currentPage();
+    return p.formulas.includes(equation) && equation.start >= p.start && equation.end <= p.end;
+  }
+  function validBox(box) {
+    return Array.isArray(box) && box.length === 4 && box.every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+      && box[2] > box[0] && box[3] > box[1];
+  }
+  function mark(box) {
+    marker.hidden = !validBox(box);
+    if (marker.hidden) return;
     const [x,y,x2,y2] = box;
     Object.assign(marker.style, { left:x*100+'%', top:y*100+'%', width:(x2-x)*100+'%', height:(y2-y)*100+'%' });
-    marker.hidden = false;
+  }
+  function locate(formula) {
+    if (working || editing) return;
+    equation = formula;
+    if (!validEquation()) equation = null;
+    region = validBox(equation?.bbox) ? equation.bbox : null;
+    mark(region);
+    controls();
+    if (!equation) return message(tr('页面或公式边界不可靠，无法单独校对。', 'Page or equation boundaries are unreliable. Single-equation review is unavailable.'));
+    if (!region) return message(tr('未找到精确坐标。点击“校对公式”后可手动框选。', 'No exact location. Choose Review equation to draw a box manually.'));
     marker.scrollIntoView({ block:'center', inline:'center' });
     message(tr('已标出第 ' + number + ' 页的原公式。', 'Original equation highlighted on page ' + number + '.'));
   }
+  function drawMode(enabled) {
+    drawing = enabled;
+    anchor = null;
+    mark(region);
+    controls();
+    message(enabled ? tr('在左侧 PDF 拖框，仅框住一条公式。', 'Drag on the PDF to select a single equation.') : '');
+  }
+  function point(event) {
+    const rect = canvas.getBoundingClientRect();
+    return [(event.clientX-rect.left)/rect.width, (event.clientY-rect.top)/rect.height]
+      .map(v => Math.min(1,Math.max(0,v)));
+  }
+  canvas.addEventListener('pointerdown', event => {
+    if (!drawing || working || event.button !== 0 || anchor) return;
+    event.preventDefault();
+    // Gecko can deliver a trusted pointer event without a capturable pointer.
+    try { canvas.setPointerCapture(event.pointerId); }
+    catch (error) { if (error.name !== 'NotFoundError') throw error; }
+    anchor = { id:event.pointerId, point:point(event) };
+    marker.hidden = true;
+  });
+  function drag(event) {
+    if (!anchor || anchor.id !== event.pointerId) return;
+    const [x,y] = anchor.point, [u,v] = point(event);
+    const box = [Math.min(x,u), Math.min(y,v), Math.max(x,u), Math.max(y,v)];
+    if (event.type === 'pointermove') return mark(box);
+    anchor = null;
+    if (!validBox(box) || Math.abs(x-u)*canvas.clientWidth < 5 || Math.abs(y-v)*canvas.clientHeight < 5) {
+      mark(region);
+      return message(tr('选区过小，请重新框选。', 'Selection too small. Draw a larger box.'), true);
+    }
+    region = box;
+    drawMode(false);
+    message(tr('已选定手动区域，尚未识别。', 'Manual region selected. Nothing submitted.'));
+  }
+  canvas.addEventListener('pointermove', drag);
+  canvas.addEventListener('pointerup', drag);
+  canvas.addEventListener('pointerleave', event => {
+    if (anchor && !canvas.hasPointerCapture(event.pointerId)) drawMode(false);
+  });
+  canvas.addEventListener('pointercancel', () => drawMode(false));
   async function drawPDF() {
     if (!viewer) return;
     pdfWidth = paper.clientWidth;
@@ -223,6 +306,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     page.max = total();
     get('total').textContent = '/ ' + total();
     if (!change) return;
+    equation = region = null;
     marker.hidden = true;
     paper.scrollTop = paper.scrollLeft = 0;
     const warning = doc.problem || (mismatch() ? tr('页数不一致，定位与写入已停用。', 'Page counts differ. Location and writing are disabled.')
@@ -233,6 +317,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     async function drawText() {
       if (!refresh && !mapped()) return;
       const p = currentPage();
+      if (p.formulas.length && mapped() && viewer) message(tr('点击公式旁的 ⌖ 定位或校对。', 'Use ⌖ beside an equation to locate or review it.'));
       get('metrics').textContent = tr('公式 ', 'Equations ') + p.formulas.length + tr(' · 疑点 ', ' · Flags ') + p.issues.length;
       markdown.scrollTop = markdown.scrollLeft = 0;
       try { await renderMarkdown(window, markdown, mapped() ? doc : { ...doc, mapped:false }, p, locate); }
@@ -278,26 +363,77 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     compared = null;
     get('diff').hidden = true;
     get('old').textContent = get('new').textContent = '';
+    get('candidate-math').replaceChildren();
+    get('candidate-math').hidden = true;
     controls();
   }
-  get('edit').onclick = () => {
-    const p = currentPage();
+  function typeset(node, latex) {
+    try { node.replaceChildren(markdownMath(window, latex, true)); }
+    catch { node.textContent = tr('无法排版，请核对 LaTeX 源文。', 'Cannot typeset. Review the LaTeX source.'); }
+  }
+  function enterEditor(text) {
     editing = true;
-    editor.value = doc.text.slice(p.start,p.end);
+    editor.setAttribute('aria-label', equation ? tr('校对 LaTeX', 'Review LaTeX') : tr('编辑 Markdown', 'Edit Markdown'));
+    editor.value = text;
     initial = editor.value;
     resetDiff();
     editor.focus();
     editor.setSelectionRange(0,0);
     editor.scrollTop = 0;
     message(tr('修改后请先对比，再保存。', 'Compare changes before saving.'));
+  }
+  get('edit').onclick = () => {
+    equation = region = null;
+    marker.hidden = true;
+    const p = currentPage();
+    enterEditor(doc.text.slice(p.start,p.end));
   };
+  get('formula').onclick = () => {
+    if (!validEquation()) return;
+    get('formula-title').textContent = tr('原公式 · 第 ' + number + ' 页', 'Original equation · Page ' + number);
+    get('formula-original').textContent = equation.latex;
+    typeset(get('formula-math'), equation.latex);
+    enterEditor(equation.latex);
+    message(region ? tr('已选用版面定位框，可重新框选。', 'Using the detected box. Draw a new one if needed.')
+      : tr('请手工框选原公式，或直接修改 LaTeX。', 'Draw a box around the original equation or edit its LaTeX directly.'));
+  };
+  get('region').onclick = () => drawMode(!drawing);
+  get('auto').onclick = () => {
+    region = equation.bbox;
+    drawMode(false);
+    marker.scrollIntoView({ block:'center', inline:'center' });
+    message(tr('已恢复版面定位框。', 'Detected box restored.'));
+  };
+  get('recognize').onclick = () => perform(async () => {
+    if (!editing || !validEquation() || !region || drawing) return;
+    if (dirty() && !window.confirm(tr('用新候选替换当前草稿？', 'Replace the current draft with a new candidate?'))) return;
+    message(tr('正在本地识别所选公式…', 'Reprocessing the selected equation locally…'));
+    const candidate = await reparseFormula(doc, number, equation, region, message);
+    if (!dialog.open || !menuID) return;
+    editor.value = candidate;
+    resetDiff();
+    if (dirty()) compare();
+    else message(tr('候选与原公式一致。', 'The candidate matches the original equation.'));
+  }, true);
   editor.oninput = resetDiff;
-  get('preview').onclick = () => {
+  function compare() {
+    if (equation) {
+      try { editor.value = normalizeFormulaEdit(equation, editor.value); }
+      catch (error) {
+        resetDiff();
+        return message(error.message, true);
+      }
+      get('candidate-math').hidden = false;
+      typeset(get('candidate-math'), editor.value);
+    }
     const a = initial.split('\n'), b = editor.value.split('\n');
     let start = 0, x = a.length, y = b.length;
     while (start < x && start < y && a[start] === b[start]) start++;
     while (x > start && y > start && a[x-1] === b[y-1]) { x--; y--; }
-    get('diff-label').textContent = tr('从第 ' + (start+1) + ' 行开始的修改区段', 'Changed section from line ' + (start+1));
+    const changes = equation ? formulaDifferences(initial, editor.value) : [];
+    get('diff-label').textContent = changes.length ? tr('请核对变化的', 'Check changes to ') + changes.join(tr('、', ', '))
+      : equation ? tr('公式差异', 'Equation changes') :
+      tr('从第 ' + (start+1) + ' 行开始的修改区段', 'Changed section from line ' + (start+1));
     get('old').textContent = x === start ? tr('（无）', '(none)') : a.slice(start,x).join('\n');
     get('new').textContent = y === start ? tr('（无）', '(none)') : b.slice(start,y).join('\n');
     compared = editor.value;
@@ -305,12 +441,15 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     get('diff').scrollTop = 0;
     controls();
     message(tr('请核对差异，保存后可撤销一次。', 'Review the changes. You can undo the last save.'));
-  };
+  }
+  get('preview').onclick = compare;
   function mayDiscard() {
     return !dirty() || window.confirm(tr('放弃未保存的修改？', 'Discard unsaved changes?'));
   }
   function leaveEditor() {
-    editing = false;
+    drawing = editing = false;
+    anchor = equation = region = null;
+    marker.hidden = true;
     editor.value = initial = '';
     resetDiff();
     message('');
@@ -325,10 +464,14 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
   }
   get('save').onclick = () => perform(async () => {
     if (!editing || compared !== editor.value || !dirty() || doc.problem || mismatch()) return;
-    const question = mapped() ? tr('保存第 ' + number + ' 页的修改？', 'Save changes to page ' + number + '?')
+    if (equation && !validEquation()) throw reviewConflict();
+    const question = equation ? tr('仅替换第 ' + number + ' 页所选公式，保留原编号和其余正文？',
+      'Replace just the selected equation on page ' + number + '? Its number and surrounding text will be preserved.')
+      : mapped() ? tr('保存第 ' + number + ' 页的修改？', 'Save changes to page ' + number + '?')
       : tr('保存整篇 Markdown 的修改？', 'Save changes to the entire Markdown document?');
     if (!window.confirm(question)) return;
-    await saveManualPage(doc, mapped() ? number : 1, compared);
+    if (equation) await saveFormulaChange(doc, number, equation, compared, region);
+    else await saveManualPage(doc, mapped() ? number : 1, compared);
     await finishChange(tr('已保存。', 'Saved.'));
   }, true);
   get('undo').onclick = () => perform(async () => {
@@ -348,7 +491,11 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     showReview(window, items, mapped() ? number-1 : undefined);
   };
   get('close').onclick = () => { if (mayDiscard()) dialog.close(); };
-  dialog.oncancel = event => { event.preventDefault(); get('close').click(); };
+  dialog.oncancel = event => {
+    event.preventDefault();
+    if (drawing) drawMode(false);
+    else get('close').click();
+  };
   dialog.onkeydown = event => {
     if (event.isComposing || event.altKey || event.metaKey) return;
     let action;

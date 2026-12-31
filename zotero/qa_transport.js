@@ -8,6 +8,9 @@ async function qaTransport(window, root, check) {
   await IOUtils.writeUTF8(tokenFile, ' local-test\n');
   const batch = {};
   const token = await credentials(batch);
+  const oldService = await error(taskRequest('/pages',{region:[.2,.3,.7,.8]}));
+  check(oldService instanceof ServiceError && oldService.message.includes('2.1.0'),
+    'L07', '旧服务不尝试框选或退化为整页请求');
   const path = PathUtils.join(root, '论文 A & B #1.pdf');
   const echo = await request('/echo', token, path);
   check(echo.auth && echo.path === path, 'H03', '真实 XHR POST 往返，中文特殊字符和 Bearer 头匹配');

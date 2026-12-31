@@ -84,6 +84,23 @@ async function qaQuality(window, root, check) {
       'K14', '长文各页区间无重叠无缺字');
     await structured([first, page(1, { type: 'image' }, block('Section 2'))]);
     check(!(await read()).mapped, 'K15', '首块无锚点时不使用后续段落猜测页界');
+    await structured([first, page(1, {type:'header',content:'MOTOR DRIVE NOTES'},
+      {type:'page_number',content:'2 / 2'}, block('Section 2'))]);
+    check((await read()).pages[1].start === long.join('\n\n').indexOf('Section 2'), 'K20', '版面页眉页码被省略时定位到首个正文块');
+    const nested = String.raw`\begin{bmatrix}\begin{pmatrix}1\\2\end{pmatrix}&x\\\text{a\&b}&y\\\end{bmatrix}`;
+    check(!matrixIssue(nested) && !matrixIssue(String.raw`\begin{array}{ll}a&b\\c&d\end{array}`),
+      'K16', '嵌套矩阵、转义分隔符、末尾换行和列声明不误报');
+    await IOUtils.writeUTF8(path, '式（4）和 Eq. (9)。' + '\x60Eq. (8)\x60\n\n$$x\\tag{4}$$');
+    await map([0]);
+    const refs = flags((await read()).pages[0]);
+    check(refs.includes('reference (9)') && !refs.includes('(8)') && !refs.includes('(4)'),
+      'K17', '引用先于标签也能核对，跳过代码引用');
+    check(formulaDifferences('\\psi_q', '\\Psi_{q}').join() === 'Greek letters'
+      && !formulaDifferences('L_q', 'L _ {q}').length, 'K18', '对照区分大小写并忽略等价下标排版');
+    const split = '$$x\\tag{8}$$\n\n$$P = A$$\n\n';
+    await IOUtils.writeUTF8(path, split + '$$ = B\\tag{9}$$');
+    await map([0, split.length]);
+    check((await read()).pages.every(p => flags(p).includes('split equation')), 'K19', '等号续行但被分开排版的公式也提示复核');
   }
   finally { Zotero.Prefs.set('mineruLocal.language', language); }
 }

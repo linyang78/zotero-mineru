@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import caj
@@ -42,6 +42,7 @@ class PageRequest(BaseModel):
     end: int = Field(strict=True, ge=1)
     provider: Literal["local", "cloud"]
     confirm_cloud: bool = Field(default=False, strict=True)
+    region: list[StrictFloat] | None = None
 
 
 class Control(BaseModel):
@@ -206,10 +207,12 @@ def create_app(jobs, token, gpu, *, install_id=None):
 
     @app.post("/pages", dependencies=[Depends(auth), Depends(submission)])
     def pages(doc: PageRequest):
+        if "region" in doc.model_fields_set and doc.region is None:
+            raise HTTPException(400, "请选择有效的公式区域。")
         if (doc.provider == "cloud") != doc.confirm_cloud:
             raise HTTPException(400, "请明确确认云端页码范围。")
         try:
-            return submit_pages(jobs, doc.path, doc.start, doc.end, doc.provider, doc.source_hash)
+            return submit_pages(jobs, doc.path, doc.start, doc.end, doc.provider, doc.source_hash, region=doc.region)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except OSError as exc:

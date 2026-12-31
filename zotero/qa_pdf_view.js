@@ -1,3 +1,26 @@
+async function qaPDFSymbols(window, check) {
+  const viewer = await openPDFView(window, {sourcePath:fixture.pdf});
+  try {
+    const host = window.document.querySelector('.mineru-pdf-host').contentWindow;
+    const matrix = async owner => {
+      const canvas = owner.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
+      await viewer.render(canvas, 1, 1, 1224 / window.devicePixelRatio);
+      return canvas.getContext('2d').getImageData(80, 444, 500, 140).data;
+    };
+    const main = await matrix(window), frame = await matrix(host);
+    check(main.every((value,i) => value === frame[i]), 'PVS1', '主窗口和 PDF.js 宿主绘制相同的 Clarke 矩阵');
+    // At two pixels per point the first minus is a short stroke, not a tall missing-glyph box.
+    const rows = [];
+    for (let y=34; y<59; y++) {
+      for (let x=218; x<232; x++) {
+        if (main[(y*500+x)*4] < 160) { rows.push(y); break; }
+      }
+    }
+    check(rows.length > 0 && rows.at(-1)-rows[0] < 5, 'PVS2', '合成公式首个负号为单条水平笔画');
+  }
+  finally { await viewer.close(); }
+}
+
 async function qaPDFView(window, root, check) {
   const element = tag => window.document.createElementNS('http://www.w3.org/1999/xhtml', tag);
   const canvas = element('canvas'), dialog = element('dialog');

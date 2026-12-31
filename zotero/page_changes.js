@@ -88,12 +88,12 @@ async function reviewAssets(text, path) {
   return {text, files:[...assets.values()]};
 }
 
-async function reparsePages(doc, start, end, provider, progress) {
+async function parseSelection(doc, start, end, provider, progress, region) {
   if (!doc.mapped || !Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start
       || end > doc.pages.length || !['local','cloud'].includes(provider)) throw reviewConflict();
   await verifyReview(doc);
   let state = await taskRequest('/pages', {path:doc.sourcePath, source_hash:doc.sourceHash,
-    start, end, provider, confirm_cloud:provider === 'cloud'});
+    start, end, provider, confirm_cloud:provider === 'cloud', region});
   const id = state.id;
   while (['queued','running'].includes(state.status)) {
     if (!menuID || !id) throw reviewConflict();
@@ -105,6 +105,11 @@ async function reparsePages(doc, start, end, provider, progress) {
   if (state.status !== 'done') throw new Error(serviceText(state.error) || tr('识别失败。', 'Parsing failed.'));
   if (state.provider !== provider && !state.cached) throw reviewConflict();
   storageLocal(state.markdown);
+  return state;
+}
+
+async function reparsePages(doc, start, end, provider, progress) {
+  const state = await parseSelection(doc, start, end, provider, progress);
   const result = await inspectMarkdown(state.markdown);
   if (end > start && (!result.mapped || result.pages.length !== end-start+1)
       || start === end && (result.pages.length > 1 || state.pages > 1)) {
@@ -124,6 +129,58 @@ async function reparsePages(doc, start, end, provider, progress) {
   return {start, end, before, after:segments.join(''), segments, files, hash:doc.hash};
 }
 
+function selectedFormula(doc, n, formula) {
+  const page = doc.pages[n-1];
+  if (!doc.mapped || doc.problem || !Number.isInteger(n) || !page?.formulas.includes(formula)
+      || formula.start < page.start || formula.end > page.end) throw reviewConflict();
+  return page;
+}
+
+function normalizeFormulaEdit(formula, value, recognized = false) {
+  const tag = /\\tag\*?\s*\{[^{}]*\}/g;
+  const original = formula.latex.match(tag) || [];
+  const updated = value.match(tag) || [];
+  if (original.length > 1 || updated.length > 1 || (!recognized && updated.length && updated[0] !== original[0])) {
+    throw new Error(tr('请保留原公式编号。如需改号，请使用页面编辑。', 'Keep the original equation number. Use page editing to renumber.'));
+  }
+  const body = value.replace(tag, '').trim();
+  if (!body || /(?<!\\)\$|\\(?:tag\b|[\[\]()])|\0/.test(body)) {
+    throw new Error(tr('请输入一条不含定界符的 LaTeX 公式。', 'Enter one LaTeX expression without math delimiters.'));
+  }
+  return original.length ? body + ' ' + original[0] : body;
+}
+
+async function reparseFormula(doc, n, formula, region, progress) {
+  selectedFormula(doc, n, formula);
+  if (!Array.isArray(region) || region.length !== 4 || !region.every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+      || region[0] >= region[2] || region[1] >= region[3]) throw reviewConflict();
+  const job = await parseSelection(doc, n, n, 'local', progress, region);
+  const {pages} = await inspectMarkdown(job.markdown);
+  let candidates = pages[0].formulas;
+  // Some crops put the original tag alone in a second display.
+  const number = /\\tag\*?\s*\{\s*(\d+)\s*\}/.exec(formula.latex)?.[1];
+  if (number && candidates.length === 2 && candidates[1].latex.replace(/\s/g, '') === '(' + number + ')') {
+    candidates = candidates.slice(0,1);
+  }
+  if (pages.length !== 1 || candidates.length !== 1) {
+    throw new Error(tr('未能确定唯一公式，请调整选区或手工校对。', 'No unique equation found. Adjust the region or correct the source manually.'));
+  }
+  await verifyReview(doc);
+  return normalizeFormulaEdit(formula, candidates[0].latex, true);
+}
+
+async function saveFormulaChange(doc, n, formula, value, region = formula.bbox) {
+  const page = selectedFormula(doc, n, formula);
+  const latex = normalizeFormulaEdit(formula, value);
+  const raw = doc.text.slice(formula.start, formula.end);
+  const offset = raw.indexOf(formula.latex);
+  if (!formula.latex || offset < 1) throw reviewConflict();
+  const at = formula.start + offset;
+  const parts = doc.pages.map(p => doc.text.slice(p.start, p.end));
+  parts[n-1] = doc.text.slice(page.start, at) + latex + doc.text.slice(at + formula.latex.length, page.end);
+  await commitReview(doc, parts, [], {formula, region, delta:latex.length - formula.latex.length});
+}
+
 async function writeReview(path, text, map) {
   const write = (file, data) => IOUtils.writeUTF8(file, data, {
     tmpPath:file + '.' + Services.uuid.generateUUID().toString() + '.tmp', flush:true
@@ -134,7 +191,7 @@ async function writeReview(path, text, map) {
   await write(path, text);
 }
 
-async function commitReview(doc, texts, files = []) {
+async function commitReview(doc, texts, files = [], correction = null) {
   await verifyReview(doc);
   const text = texts.join('');
   if (!text.trim() || text === doc.text) throw new Error(tr('没有可保存的更改。', 'No changes to save.'));
@@ -142,7 +199,18 @@ async function commitReview(doc, texts, files = []) {
   const starts = [];
   let offset = 0;
   for (const part of texts) { starts.push(offset); offset += part.length; }
-  const map = doc.mapped ? JSON.stringify({version:1, hash:savedHash, starts}) : doc.map;
+  const boxes = {};
+  for (const [index,page] of doc.pages.entries()) {
+    if (!correction && texts[index] !== doc.text.slice(page.start, page.end)) continue;
+    for (const f of page.formulas) {
+      const box = correction?.formula === f ? correction.region : f.bbox;
+      if (!box || f.end > page.end) continue;
+      const shift = correction && correction.formula.start < f.start && correction.formula.start >= page.start
+        ? correction.delta : 0;
+      boxes[starts[index] + f.start - page.start + shift] = box;
+    }
+  }
+  const map = doc.mapped ? JSON.stringify({version:1, hash:savedHash, starts, boxes}) : doc.map;
   for (const {file, name, digest} of files) {
     const images = PathUtils.join(PathUtils.parent(doc.path), 'images');
     storageLocal(images);

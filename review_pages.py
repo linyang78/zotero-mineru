@@ -1,5 +1,6 @@
 """Build an isolated PDF for a confirmed one-based, inclusive page range."""
 import hashlib
+import math
 import mmap
 import re
 import tempfile
@@ -14,7 +15,21 @@ import cloud
 from engine import MAX_BYTES
 
 
-def _raster_pdf(source, pages, path):
+def _region_crop(w, h, region):
+    left, top, right, bottom = region
+    scale = min(600/72, 4096/max(w*(right-left), h*(bottom-top)))
+    # PDFium applies page rotation first. Round all four edges into the selected box.
+    width, height = math.ceil(w*scale), math.ceil(h*scale)
+    x, y = math.ceil(width*left), math.ceil(height*top)
+    x2, y2 = math.floor(width*right), math.floor(height*bottom)
+    if min(x2-x, y2-y) < 32:
+        raise ValueError("公式区域过小，请扩大选区。")
+    # pypdfium2 rounds crop margins up, in left, bottom, right, top order.
+    crop = tuple(max(0, px-.5)/scale for px in (x, height-y2, width-x2, y))
+    return scale, crop
+
+
+def _raster_pdf(source, pages, path, region=None):
     # Stream one bitmap at a time. The new file contains only visible pixels, no source PDF objects.
     with path.open("xb") as out:
         out.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
@@ -39,10 +54,14 @@ def _raster_pdf(source, pages, path):
                 w, h = page.get_size()
                 if not (1 <= w <= 14400 and 1 <= h <= 14400):
                     raise ValueError("页面尺寸异常，无法安全渲染。")
-                scale = min(300/72, 4096/max(w, h))
-                with closing(page.render(scale=scale, draw_annots=False, may_draw_forms=False, rev_byteorder=True)) as bmp:
+                scale, crop = (_region_crop(w,h,region) if region is not None
+                               else (min(300/72, 4096/max(w,h)), (0,0,0,0)))
+                with closing(page.render(scale=scale, crop=crop, draw_annots=False, may_draw_forms=False, rev_byteorder=True)) as bmp:
                     if bmp.mode != "RGB" or bmp.stride != bmp.width*3:
                         raise ValueError("页面像素格式异常。")
+                    if region is not None:
+                        # Preserve the selected pixels at MinerU's default 200 dpi input scale.
+                        w, h = bmp.width*72/200, bmp.height*72/200
                     image = len(offsets) + 2
                     obj(f"/Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.5f} {h:.5f}] "
                         f"/Resources << /XObject << /Im {image} 0 R >> >> /Contents {image+1} 0 R")
@@ -73,7 +92,7 @@ def _local_pdf(source, pages, path):
                 data[start:end] = b" " * (end-start)
 
 
-def _extract(path, start, end, provider, source_hash, target):
+def _extract(path, start, end, provider, source_hash, target, region=None):
     size = path.stat().st_size
     if not 0 < size <= MAX_BYTES:
         raise ValueError("源文件为空或超过 512 MiB。")
@@ -94,8 +113,8 @@ def _extract(path, start, end, provider, source_hash, target):
             if end > len(pdf):
                 raise ValueError("页码超出原文范围。")
             pages = range(start-1, end)
-            if provider == "cloud":
-                _raster_pdf(pdf, pages, target)
+            if provider == "cloud" or region is not None:
+                _raster_pdf(pdf, pages, target, region)
             else:
                 _local_pdf(pdf, pages, target)
         with pdfium.PdfDocument(target) as result:
@@ -105,18 +124,25 @@ def _extract(path, start, end, provider, source_hash, target):
         raise ValueError("无法读取或截取选中页。") from None
 
 
-def submit_pages(jobs, path, start, end, provider, source_hash):
+def submit_pages(jobs, path, start, end, provider, source_hash, *, region=None):
     if not path.is_absolute() or path.drive.startswith("\\") or path.suffix.lower() not in (".pdf", ".caj") or not path.is_file():
         raise ValueError("请选择本机 PDF 或 CAJ。")
     if provider not in ("local", "cloud") or not isinstance(source_hash, str) or not re.fullmatch("[a-fA-F0-9]{64}", source_hash):
         raise ValueError("解析方式或源文件摘要无效。")
     if type(start) is not int or type(end) is not int or not 1 <= start <= end:
         raise ValueError("请选择有效的起止页码。")
+    if region is not None:
+        if provider != "local" or jobs.scheduler.cloud_only or start != end:
+            raise ValueError("公式区域仅支持单页本地 GPU 识别。")
+        if (not isinstance(region, (list,tuple)) or len(region) != 4
+                or not all(type(n) in (int,float) and 0 <= n <= 1 for n in region)
+                or region[0] >= region[2] or region[1] >= region[3]):
+            raise ValueError("请选择有效的公式区域。")
     if provider == "cloud" and end-start+1 > 200:
         raise ValueError("官方云端每次最多选择 200 页。")
     with tempfile.TemporaryDirectory(dir=jobs.output, prefix=".review-") as folder:
         target = Path(folder) / f"pages-{start}-{end}.pdf"
-        jobs.scheduler.cpu.submit(_extract, path, start, end, provider, source_hash, target).result()
+        jobs.scheduler.cpu.submit(_extract, path, start, end, provider, source_hash, target, region).result()
         if provider == "cloud" and target.stat().st_size > cloud.MAX_PDF:
             raise ValueError("选中页渲染后超过 200 MB，请缩小范围。")
         return jobs.submit(target, priority="interactive", provider=provider, page_range=(start,end))

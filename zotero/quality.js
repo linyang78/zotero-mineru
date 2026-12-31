@@ -74,7 +74,9 @@ function qualityAnchors(text, layout) {
   }
   const starts = [0];
   for (let n = 1; n < count; n++) {
-    const head = index.get(n)?.[0];
+    // MinerU can omit running headers and page numbers when writing Markdown.
+    const head = index.get(n)?.find(b =>
+      !['header', 'page_number'].includes(b.type) || lines.has(qualityLine(b.anchor)));
     if (!head?.anchor.trim()) return null;
     const key = qualityLine(head.anchor.trim().split(/\r?\n/)[0]);
     let at = lines.get(key);
@@ -112,8 +114,57 @@ function qualityBrackets(latex) {
   return !stack.length;
 }
 
+function matrixIssue(latex) {
+  if (!/\\(?:begin|end)\s*\{(?:[bpBvV]?matrix|smallmatrix|array)\*?\}/.test(latex)) return '';
+  const mismatch = tr('矩阵环境未闭合或不匹配', 'Unclosed or mismatched matrix environment');
+  const stack = [];
+  let depth = 0;
+  for (const token of latex.matchAll(/\\(begin|end)\s*\{([a-zA-Z]+\*?)\}|\\(?:\\|&|[{}])|[&{}]/g)) {
+    const [value, action, name] = token;
+    const group = stack.at(-1);
+    if (action === 'begin') {
+      stack.push({name, depth, columns:1, widths:[], start:token.index + value.length});
+    }
+    else if (action === 'end') {
+      if (stack.pop()?.name !== name) return mismatch;
+      if (!/^(?:[bpBvV]?matrix|smallmatrix|array)\*?$/.test(name)) continue;
+      if (latex.slice(group.start,token.index).trim()) group.widths.push(group.columns);
+      if (group.widths.some(width => width !== group.widths[0]) && !latex.includes('\\multicolumn')) {
+        return tr('矩阵行列数不一致，请核对单元格', 'Matrix rows have different widths. Check for missing cells.');
+      }
+    }
+    else if (value === '{') depth++;
+    else if (value === '}') depth--;
+    else if (group && depth === group.depth) {
+      if (value === '&') group.columns++;
+      if (value === '\\\\') {
+        group.widths.push(group.columns);
+        group.columns = 1;
+        group.start = token.index + 2;
+      }
+    }
+  }
+  return stack.length ? mismatch : '';
+}
+
+// Compare visible notation, without inferring that either version is physically correct.
+function formulaDifferences(previous, candidate) {
+  const fields = [
+    [/[+−-]|\\(?:pm|mp)\b/g, tr('正负号', 'signs')],
+    [/\^\s*\{?\s*(?:\*|\\(?:ast|star))|\\(?:bar|overline)\b/g, tr('共轭标记', 'conjugation')],
+    [/[_^]\s*(?:\{[^{}]*\}|\\[A-Za-z]+|[A-Za-z0-9])/g, tr('上下标', 'indices')],
+    [/\\(?:underline|vec|mathbf|boldsymbol|overrightarrow)\b/g, tr('矢量标记', 'vector marks')],
+    [/\\(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega)(?![a-z])/gi, tr('希腊字母', 'Greek letters')],
+    [/\\(?:mathrm|text)\s*\{[^{}]+\}/g, tr('单位或正体符号', 'units or upright symbols')]
+  ];
+  const signature = (latex, pattern) => (latex.match(pattern) || [])
+    .map(part => part.replace(/[\s{}]/g, '')).join('|');
+  return fields.filter(([re]) => signature(previous, re) !== signature(candidate, re)).map(([,label]) => label);
+}
+
 function qualityFormulaScan(text, pages) {
   let number = 0, unnumbered, pageIndex = 0;
+  const numbers = new Map();
   const pattern = /(?<!\\)(\$\$|\$|\\\[|\\\()/g;
   for (let open; (open = pattern.exec(text));) {
     while (pageIndex + 1 < pages.length && open.index >= pages[pageIndex].end) pageIndex++;
@@ -138,15 +189,41 @@ function qualityFormulaScan(text, pages) {
     }
     if (!latex) page.issues.push(tr('空公式', 'Empty formula'));
     else if (!qualityBrackets(latex)) page.issues.push(tr('公式括号不匹配', 'Unbalanced formula brackets'));
+    const matrix = matrixIssue(latex);
+    if (matrix) page.issues.push(matrix);
     if (closing === '$' || closing === '\\)') continue;
+    if (unnumbered === pages[pageIndex-1] && unnumbered && /^=/.test(latex)) {
+      const warning = tr('疑似分拆的跨页公式，请核对等号两侧', 'Possible split equation across pages. Check both sides of the equality.');
+      unnumbered.issues.push(warning);
+      page.issues.push(warning);
+    }
     const tag = /\\tag\*?\s*\{\s*\(?(\d+)\)?\s*\}/.exec(latex);
     if (!tag) { if (number) unnumbered = page; continue; }
     const next = Number(tag[1]);
+    if (numbers.has(next)) {
+      const issue = tr('公式编号重复', 'Repeated equation number') + ' (' + next + ')';
+      numbers.get(next).issues.push(issue);
+      page.issues.push(issue);
+    }
+    else if (number && next < number) {
+      page.issues.push(tr('公式编号倒序，请核对跨栏顺序或分节编号', 'Equation numbers decrease. Check column order or section numbering.'));
+    }
+    numbers.set(next, page);
     if (number && next > number + 1) {
       (unnumbered || page).issues.push(tr('公式编号疑似缺号', 'Possible gap in equation numbering'));
     }
     unnumbered = null;
     number = next;
+  }
+  // Resolve forward references only after the last display has been scanned.
+  if (!numbers.size) return;
+  for (const page of pages) {
+    const body = text.slice(page.start, page.end);
+    for (const ref of body.matchAll(/(?:\bEq(?:uation)?\.?|(?:公式|式))\s*[(（]\s*(\d{1,8})\s*[)）]/gi)) {
+      if (!numbers.has(Number(ref[1]))) {
+        page.issues.push(tr('正文引用未找到对应公式', 'No matching equation for reference') + ' (' + ref[1] + ')');
+      }
+    }
   }
 }
 
@@ -199,14 +276,17 @@ async function inspectMarkdown(path) {
   const layout = await qualityLayout(folder);
   const sidecar = PathUtils.join(folder, 'mineru_pages.json');
   const saved = await IOUtils.exists(sidecar);
-  let starts;
+  let starts, boxes;
   if (saved) {
     const map = await IOUtils.readJSON(storageLocal(sidecar).path).catch(() => null);
     if (map?.version === 1 && Array.isArray(map.starts) && map.starts[0] === 0
         && map.starts.length <= 10000 && (!layout.count || map.starts.length === layout.count)
         && map.starts.every((at, i) => Number.isSafeInteger(at) && at <= text.length
           && (!i || at > map.starts[i - 1]) && !/[\uDC00-\uDFFF]/.test(text[at] || ''))
-        && map.hash === await syncFileHash(path)) starts = map.starts;
+        && map.hash === await syncFileHash(path)) {
+      starts = map.starts;
+      boxes = map.boxes;
+    }
   }
   const stale = saved && !starts;
   starts ||= qualityAnchors(text, layout);
@@ -220,6 +300,11 @@ async function inspectMarkdown(path) {
   const scan = text.replace(/(\x60{3}|~~~)[\s\S]*?\1|\x60[^\x60\n]+\x60/g, code => code.replace(/[^\r\n]/g, ' '));
   qualityFormulaScan(scan, pages);
   for (const [i, page] of pages.entries()) {
+    for (const formula of page.formulas) {
+      const box = boxes?.[formula.start];
+      if (Array.isArray(box) && box.length === 4 && box.every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+          && box[2] > box[0] && box[3] > box[1]) formula.bbox = box;
+    }
     if (layout.count && !layout.index.has(i)) page.issues.push(tr('版面缺页', 'Page missing from layout'));
     else if (!starts && layout.index.has(i) && !page.blocks.length) page.issues.push(tr('空白页', 'Blank page'));
     if (starts || i === 0) {

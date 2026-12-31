@@ -20,11 +20,12 @@ from server import create_app
 from tests.local_jobs import FakeMonitor, LocalWorker
 
 
-def synthetic_pdf():
+def synthetic_pdf(rotation=0):
     stream = io.BytesIO()
     with pdfium.PdfDocument.new() as doc:
         for i in range(3):
             with closing(doc.new_page(96+i, 120)) as page:
+                page.set_rotation(rotation)
                 with closing(pdfium.PdfBitmap.new_native(24,30,pdfium.raw.FPDFBitmap_BGR)) as bitmap:
                     bitmap.fill_rect((40*i, 80, 120, 255), 0, 0, 24, 30)
                     bitmap.fill_rect((0, 255, 0, 255), 0, 15, 24, 15)
@@ -142,6 +143,66 @@ class ReviewPages(unittest.TestCase):
         self.assertFalse(self.jobs.history())
         self.remote.assert_not_called()
         self.local.assert_not_called()
+
+    def test_region_request_contains_only_selected_pixels_and_reuses_cache(self):
+        payload = dict(path=str(self.source), start=2, end=2, provider="local", source_hash=self.digest,
+                       region=[.11, .1, .89, .39])
+        with TestClient(create_app(self.jobs,"test","synthetic"), base_url="http://localhost") as client:
+            self.assertEqual(client.post("/pages",json=payload).status_code,401)
+            client.headers["Authorization"] = "Bearer test"
+            request = client.post("/pages",json=payload)
+            self.assertEqual(request.status_code, 200)
+            state = request.json()
+            self.assertTrue(self.jobs.wait(5))
+            self.assertEqual((state["page_range"],state["provider"],state["path"]), ([2,2],"local",""))
+            hit = client.post("/pages",json=payload).json()
+            self.assertEqual((state["id"],True),(hit["id"],hit["cached"]))
+        with pdfium.PdfDocument(self.vector) as pdf, closing(pdf[0]) as page:
+            self.assertEqual((len(pdf),pdf.count_attachments()), (1,0))
+            self.assertFalse(any(pdf.get_metadata_dict().values()))
+            image, = page.get_objects()
+            width, height = image.get_px_size()
+            self.assertTrue(628 <= width <= 631 and 288 <= height <= 291)
+            with closing(page.render(rev_byteorder=True)) as bitmap:
+                self.assertEqual(bytes(bitmap.buffer), bytes((40,80,120)) * (bitmap.width*bitmap.height))
+        self.local.assert_called_once()
+        self.remote.assert_not_called()
+
+    def test_rotated_region_uses_visible_top_left_coordinates(self):
+        self.original = synthetic_pdf(90)
+        self.source.write_bytes(self.original)
+        self.digest = hashlib.sha256(self.original).hexdigest()
+        jobs = []
+        for region, color in (([.1,.1,.4,.9], (0,255,0)), ([.6,.1,.9,.9], (40,80,120))):
+            state = submit_pages(self.jobs,self.source,2,2,"local",self.digest,region=region)
+            self.assertTrue(self.jobs.wait(5))
+            jobs.append(state["id"])
+            with pdfium.PdfDocument(self.vector) as pdf, closing(pdf[0]) as page:
+                with closing(page.render(rev_byteorder=True)) as bitmap:
+                    self.assertEqual(bytes(bitmap.buffer), bytes(color) * (bitmap.width*bitmap.height))
+        self.assertNotEqual(*jobs)
+        self.remote.assert_not_called()
+
+    def test_region_never_falls_back_to_full_page_or_cloud(self):
+        payload = dict(path=str(self.source), start=1, end=1, provider="local", source_hash=self.digest,
+                       region=[0,0,1,1])
+        with TestClient(create_app(self.jobs,"test","synthetic"), base_url="http://localhost",
+                        headers={"Authorization":"Bearer test"}) as client:
+            for region in (None,[], [0,0,1], [0,0,1,1,1], [-.1,0,1,1], [0,0,1.01,1],
+                           [.5,.7,.5,.8], [0,.9,1,.1], [0,0,.001,1], [False,0,1,1], [0,"0",1,1]):
+                with self.subTest(region=region):
+                    response = client.post("/pages",json=dict(payload,region=region))
+                    self.assertIn(response.status_code, (400,422))
+            for changes in (dict(end=2), dict(provider="cloud",confirm_cloud=True)):
+                self.assertEqual(client.post("/pages",json=dict(payload,**changes)).status_code,400)
+            with patch.object(self.jobs.scheduler,"cloud_only",True):
+                self.assertEqual(client.post("/pages",json=payload).status_code,400)
+        for bad in (float("nan"),float("inf"),float("-inf")):
+            with self.assertRaises(ValueError):
+                submit_pages(self.jobs,self.source,1,1,"local",self.digest,region=[0,0,bad,1])
+        self.assertFalse(self.jobs.history())
+        self.local.assert_not_called()
+        self.remote.assert_not_called()
 
     def test_snapshot_is_removed_if_journal_write_fails(self):
         with patch.object(self.jobs.store, "save", side_effect=sqlite3.OperationalError):

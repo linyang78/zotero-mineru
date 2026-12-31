@@ -28,6 +28,9 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '公式区域仅支持单页本地 GPU 识别。': 'Select a region on one page for local GPU parsing.',
+  '请选择有效的公式区域。': 'Select a valid equation region.',
+  '公式区域过小，请扩大选区。': 'The region is too small. Select a larger area.',
   '此任务的记录损坏，已阻止重复提交。请先核对任务记录。': 'This job record is damaged. Check the job history before submitting again.',
   '请明确确认云端页码范围。': 'Confirm the cloud page range explicitly.',
   '无法读取选定页面。': 'Cannot read the selected pages.',

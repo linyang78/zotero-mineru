@@ -18,6 +18,10 @@ Zotero.uiReadyPromise.then(async () => {
       'I02', '未配置语言时跟随 Zotero 当前语言');
     Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
     if (mode === 'gpu') await qaGpu(window, root, check, result);
+    if (mode === 'formulas') {
+      await qaFormulas(window, root, check, result);
+      await qaPDFSymbols(window, check);
+    }
     if (mode === 'ui') await qaUI(window, root, check);
     if (mode === 'transport') {
       await qaTransport(window, root, check);

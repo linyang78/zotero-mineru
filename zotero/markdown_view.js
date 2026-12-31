@@ -28,6 +28,49 @@ function markdownMath(window, latex, displayMode) {
   return copy(root);
 }
 
+function wordFormulaData(window, rendered) {
+  const math = rendered.cloneNode(true);
+  const node = name => window.document.createElementNS(math.namespaceURI, name);
+  // KaTeX lays out \tag in four cells. Office would import those as a second matrix.
+  const table = math.querySelector('semantics > mtable[width="100%"]');
+  const cells = table?.firstElementChild?.children;
+  if (table?.childElementCount === 1 && cells?.length === 4
+      && [0, 2].every(i => cells[i].getAttribute('width') === '50%' && !cells[i].hasChildNodes())) {
+    const line = node('mrow'), space = node('mtext');
+    space.textContent = '\u2003';
+    line.append(...cells[1].childNodes, space, ...cells[3].childNodes);
+    table.replaceWith(line);
+  }
+  // Office 16 imports explicit matrix fences as ordinary, non-stretching characters.
+  for (const matrix of math.querySelectorAll('mrow > mtable')) {
+    const row = matrix.parentNode;
+    const [left, middle, right] = row.children;
+    if (row.childElementCount !== 3 || middle !== matrix
+        || ![left, right].every(m => m.localName === 'mo' && m.getAttribute('fence') === 'true')) continue;
+    const fence = node('mfenced');
+    fence.setAttribute('open', left.textContent);
+    fence.setAttribute('close', right.textContent);
+    fence.append(matrix);
+    row.replaceWith(fence);
+  }
+  const transfer = Components.classes['@mozilla.org/widget/transferable;1']
+    .createInstance(Components.interfaces.nsITransferable);
+  transfer.init(null);
+  const value = Components.classes['@mozilla.org/supports-string;1']
+    .createInstance(Components.interfaces.nsISupportsString);
+  value.data = new window.XMLSerializer().serializeToString(math);
+  // Word checks the registered MathML formats first, then tries MathML in Unicode text.
+  for (const flavor of ['MathML', 'MathML Presentation', 'text/plain']) {
+    transfer.addDataFlavor(flavor);
+    transfer.setTransferData(flavor, value);
+  }
+  return transfer;
+}
+
+function writeWordFormula(transfer) {
+  Services.clipboard.setData(transfer, null, Components.interfaces.nsIClipboard.kGlobalClipboard);
+}
+
 async function markdownImage(window, img, markdown, target) {
   const parts = decodeURIComponent(target.replace(/\s+["'].*$/, '').trim().replace(/^<|>$/g, ''))
     .replaceAll('\\', '/').replace(/^\.\//, '').split('/');
@@ -91,26 +134,41 @@ async function renderMarkdown(window, container, doc, page, onLocate) {
     const wrap = el('span'), content = el('span');
     wrap.className = 'mineru-formula' + (display ? ' display' : '');
     content.className = 'mineru-math';
-    try { content.append(markdownMath(window, formula.latex, display)); }
+    let rendered;
+    try {
+      rendered = markdownMath(window, formula.latex, display);
+      content.append(rendered);
+    }
     catch {
       content.append(el('code', formula.latex || tr('空公式', 'Empty formula')));
       content.title = tr('无法排版，显示 LaTeX 原文。', 'Cannot typeset this expression. Showing the LaTeX source.');
     }
-    const locate = el('button', '⌖'), copy = el('button', 'TeX');
-    locate.type = copy.type = 'button';
+    const locate = el('button', '⌖'), copy = el('button', 'TeX'), word = el('button', 'Word');
+    locate.type = copy.type = word.type = 'button';
     locate.className = 'mineru-locate';
     copy.className = 'mineru-copy';
+    word.className = 'mineru-word';
     locate.title = tr('定位到原文', 'Locate in original');
     copy.title = tr('复制 LaTeX', 'Copy LaTeX');
-    for (const button of [locate, copy]) button.setAttribute('aria-label', button.title);
+    word.disabled = !rendered;
+    word.title = rendered ? tr('复制 MathML，粘贴到支持公式的 Word 版本', 'Copy MathML for compatible versions of Word')
+      : tr('无法排版，请复制 TeX 源码。', 'Cannot typeset this formula. Copy the TeX source instead.');
+    for (const button of [locate, copy, word]) button.setAttribute('aria-label', button.title);
     locate.disabled = !doc.mapped || !onLocate;
     locate.onclick = () => onLocate(formula);
-    copy.onclick = () => {
-      Zotero.Utilities.Internal.copyTextToClipboard(formula.latex);
-      copy.textContent = tr('已复制', 'Copied');
-      window.setTimeout(() => { copy.textContent = 'TeX'; }, 1200);
-    };
-    wrap.append(content, locate, copy);
+    for (const button of [copy, word]) {
+      const label = button.textContent;
+      button.onclick = () => {
+        try {
+          if (button === word) writeWordFormula(wordFormulaData(window, rendered));
+          else Zotero.Utilities.Internal.copyTextToClipboard(formula.latex);
+          button.textContent = tr('已复制', 'Copied');
+        }
+        catch { button.textContent = tr('复制失败', 'Copy failed'); }
+        window.setTimeout(() => { button.textContent = label; }, 1200);
+      };
+    }
+    wrap.append(content, locate, copy, word);
     return wrap;
   }
 

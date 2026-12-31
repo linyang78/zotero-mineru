@@ -29,6 +29,33 @@ async function qaPageChanges(window, root, check) {
       return {id:'page', status:'done', provider:body.provider, markdown, pages:1};
     };
     const doc = await reviewDocument([source]);
+    const equation = doc.pages[1].formulas[0];
+    const region = [.15,.2,.73,.38];
+    check(await fail(reparseFormula(doc, 2, equation, [-1,0,1,1]))
+      && await fail(reparseFormula(doc, 1, equation, region)) && !requests.length,
+      'ME01', '越界和错误页不提交公式');
+    await IOUtils.writeUTF8(markdown, '$$x^3\\tag{88}$$');
+    const candidate = await reparseFormula(doc, 2, equation, region);
+    const crop = requests.pop().body;
+    check(crop.provider === 'local' && !crop.confirm_cloud && crop.start === crop.end && crop.start === 2
+      && crop.region.join() === region.join() && crop.source_hash === doc.sourceHash
+      && candidate === 'x^3 \\tag{2}', 'ME02', '框选仅请求本机且忽略识别器的错误编号');
+    await IOUtils.writeUTF8(markdown, '$$ x^3 $$\n$$ (2) $$');
+    check(await reparseFormula(doc,2,equation,region) === candidate, 'ME07', '原编号独立为公式块时按原号合并');
+    await IOUtils.writeUTF8(markdown, '$$ x^3 $$\n$$ (7) $$');
+    check(await fail(reparseFormula(doc,2,equation,region)), 'ME08', '第二块编号不符时禁止猜测');
+    await IOUtils.writeUTF8(markdown, '$$ x $$\n$$ y $$');
+    check(await fail(reparseFormula(doc,2,equation,region)) && await fail(saveFormulaChange(doc,2,equation,'x\\tag{5}'))
+      && await IOUtils.readUTF8(path) === texts.join(''), 'ME03', '模糊候选与改号操作保留原件');
+    requests.length = 0;
+    await saveFormulaChange(doc, 2, equation, candidate, region);
+    const equationSave = await reviewDocument([md]);
+    check(equationSave.pages[1].formulas[0].bbox?.join() === region.join(), 'ME06', '重开校正过的公式仍保留手动定位框');
+    check(equationSave.text === texts[0]+'$$'+candidate+'$$\n\n'+texts[2] && equationSave.canUndo,
+      'ME04', '保留公式以外的换行、配图和正文');
+    await undoPageChange(equationSave);
+    check(await syncFileHash(path) === doc.hash, 'ME05', '按公式保存后撤销逐字节一致');
+    await IOUtils.writeUTF8(markdown, 'Fixed $$x^3\\tag{2}$$\n![](images/fig.png)');
     const preview = await reparsePages(doc,2,2,'cloud');
     check(doc.mapped && preview.before === texts[1] && requests[0].route === '/pages'
       && requests[0].body.confirm_cloud && requests[0].body.start === 2 && requests[0].body.end === 2,

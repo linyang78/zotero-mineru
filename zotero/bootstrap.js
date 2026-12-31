@@ -204,6 +204,7 @@ async function credentials(batch = {}) {
   if (batch.cloud && cloud?.model !== 'vlm') throw new ServiceError(tr('当前服务不支持官方云端，请启动新版服务。', 'The local service does not support MinerU Cloud. Start the latest version.'));
   await validateService(info);
   batch.edition = info.edition;
+  batch.serviceVersion = scheduler?.server_version;
   batch.caj = info.caj;
   batch.scheduler = !!scheduler;
   const home = Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
@@ -215,7 +216,12 @@ async function credentials(batch = {}) {
 
 async function taskRequest(route, body) {
   if (route === '/health' && !body) return validateService(await request(route));
-  const token = await credentials({monitor: true});
+  const session = {monitor:true};
+  const token = await credentials(session);
+  if (route === '/pages' && body?.region &&
+      (session.edition === 'cloud' || !session.serviceVersion || Services.vc.compare(session.serviceVersion, '2.1.0') < 0)) {
+    throw new ServiceError(tr('框选公式需要本地 GPU 服务 2.1.0 或更高版本。', 'Region parsing requires local GPU service 2.1.0 or later.'));
+  }
   const xhr = await Zotero.HTTP.request(body ? 'POST' : 'GET', SERVICE + route, {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body), logBodyLength: 0, responseType: 'json', successCodes: false,

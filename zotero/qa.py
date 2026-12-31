@@ -112,6 +112,11 @@ def run(mode):
         config["documents"] = list(map(str, inputs))
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
+    elif mode == "formulas":
+        from qa_motor import make_motor_fixture
+        pdf, labels = make_motor_fixture(root)
+        config.update(pdf=str(pdf), labels=str(labels))
+        scripts.extend(["qa_formulas.js", "qa_pdf_view.js"])
     elif mode == "offline":
         from qa_documents import make_documents
         from reportlab.pdfgen.canvas import Canvas
@@ -177,5 +182,5 @@ def run(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["offline", "gpu", "ui", "transport"])
+    parser.add_argument("mode", choices=["offline", "gpu", "ui", "transport", "formulas"])
     run(parser.parse_args().mode)

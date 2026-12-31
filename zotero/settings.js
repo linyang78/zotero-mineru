@@ -72,6 +72,11 @@ function serviceSummary(info, offline = false) {
     if (supported(min) && info.api_version === 1 && present) available.push(label);
     else missing.push(label + ' ≥ ' + min);
   }
+  if (info.engine === 'lmdeploy') {
+    const label = tr('公式框选', 'Equation regions');
+    if (supported('2.1.0') && info.api_version === 1) available.push(label);
+    else missing.push(label + ' ≥ 2.1.0');
+  }
   const capabilities = tr('服务支持 · ', 'Service supports · ') + (available.join(' · ') || '—') +
     (missing.length ? '\n' + tr('尚不可用，最低服务版本 · ', 'Unavailable, minimum service versions · ') + missing.join(' · ') : '');
   let upgrade = '';

@@ -6,7 +6,15 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
-## PDF and Markdown workspace in 2.0
+## Formula review in 2.1
+
+Open the PDF and Markdown workspace and click the location button next to an equation. Choose **Review equation**. Compare the original page and LaTeX. Use the detected box or **Draw on PDF** and drag around one formula. **Reprocess box locally** requires the local GPU service 2.1.0 or later. The selected pixels stay on this computer. It does not submit a full page or start cloud parsing.
+
+Edit the candidate and compare it before saving. Check highlighted changes to signs, indices, conjugation, vectors, Greek letters and units. Saving keeps the original equation number and surrounding Markdown. Undo restores the previous save. Use page review for ambiguous boundaries or equations spanning two pages.
+
+Use **TeX** for LaTeX source. **Word** copies MathML from a successfully rendered formula. Paste into a compatible Word version and check the result. A plain-text editor will receive XML. See [formula checks and limitations](docs/validation-2.1.md).
+
+## PDF and Markdown workspace
 
 Select one parsed paper, PDF or Markdown attachment. Right-click **MinerU: PDF and Markdown Workspace** or open it from **Tools**. The workspace reads the existing local files without starting the recognition service.
 

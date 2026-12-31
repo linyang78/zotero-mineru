@@ -28,9 +28,11 @@ async function qaMarkdownView(window, root, check) {
   const page = doc.pages[0], box = window.document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
   const get = s => box.querySelector(s);
   const all = s => [...box.querySelectorAll(s)];
-  const original = Zotero.Utilities.Internal.copyTextToClipboard;
-  let located, copied;
+  const original = Zotero.Utilities.Internal.copyTextToClipboard, originalWord = writeWordFormula;
+  let located, copied, payload;
   const copy = text => { copied = text; };
+  const word = transfer => { payload = transfer; };
+  writeWordFormula = word;
   Zotero.Utilities.Internal.copyTextToClipboard = copy;
   box.style.cssText = 'position:fixed;top:0;left:0;width:650px;max-height:550px;overflow:auto;';
   window.document.documentElement.append(box);
@@ -57,6 +59,28 @@ async function qaMarkdownView(window, root, check) {
     get('.display .mineru-copy').click();
     check(located?.latex === matrix && copied === matrix && doc.text.slice(located.start, located.end).includes(matrix),
       'V07', '定位传递原始公式区间，拦截复制并核对 LaTeX');
+    check(!!get('.display .mineru-word') && all('.mineru-word').filter(b => !b.disabled).length === 3,
+      'V10', '仅成功排版的真实 MathML 提供 Word 公式复制');
+    if (writeWordFormula !== word) throw new Error('Word clipboard mock not active');
+    const transferText = flavor => {
+      const out = {};
+      payload.getTransferData(flavor, out);
+      return out.value.QueryInterface(Components.interfaces.nsISupportsString).data;
+    };
+    get('.display .mineru-word').click();
+    const xml = transferText('MathML');
+    check(xml === transferText('MathML Presentation') && xml === transferText('text/plain') && copied === matrix,
+      'V11', '真实 nsITransferable 提供两种 MathML 格式与 Unicode 纯文本，TeX 不受影响');
+    const parsed = new window.DOMParser().parseFromString(xml, 'application/xml').documentElement;
+    check(parsed.localName === 'math' && parsed.namespaceURI === math.namespaceURI && parsed.textContent.includes('(7)')
+      && parsed.querySelectorAll('mtable').length === 1 && parsed.querySelectorAll('mfenced > mtable > mtr').length === 2
+      && math.querySelectorAll('mtable').length === 2 && !parsed.querySelector('annotation,script,button,[href]'),
+      'V12', 'Word 内容保留矩阵和编号，不包含按钮、脚本和 TeX 注解');
+    get('.mineru-word').click();
+    check(transferText('MathML').includes('<mfrac>'), 'V13', '行内分式复制为语义化 MathML');
+    writeWordFormula = () => { throw new Error('simulated clipboard busy'); };
+    get('.display .mineru-word').click();
+    check(get('.display .mineru-word').textContent === tr('复制失败', 'Copy failed'), 'V14', '剪贴板忙时不显示成功');
     doc.mapped = false;
     await renderMarkdown(window, box, doc, page, () => {});
     check(all('article').length === 1 && get('.mineru-locate').disabled && !get('.mineru-copy').disabled,
@@ -70,6 +94,7 @@ async function qaMarkdownView(window, root, check) {
   }
   finally {
     Zotero.Utilities.Internal.copyTextToClipboard = original;
+    writeWordFormula = originalWord;
     box.remove();
   }
 }

@@ -1,5 +1,5 @@
 async function qaWorkspace(window, root, check) {
-  const saved = { reviewDocument, verifyReview, saveManualPage, undoPageChange, openPDFView,
+  const saved = { reviewDocument, verifyReview, saveManualPage, undoPageChange, openPDFView, reparseFormula, saveFormulaChange,
     chooseExportFolder, exportMarkdown, showReview, busy, confirm:window.confirm, open:Zotero.Reader.open,
     copy:Zotero.Utilities.Internal.copyTextToClipboard };
   const get = id => window.document.getElementById('mw-' + id);
@@ -8,6 +8,7 @@ async function qaWorkspace(window, root, check) {
   const input = { id:123, attachmentFilename:'Synthetic <b>paper</b>.pdf' };
   let parts = ['# First\n\n$$x^2$$\n\n', '# Second\n\n![missing](images/absent.png)\n<script>test</script>\n'];
   let copy, prior, mapped = true, conflict = false, problem, accept = false, released = 0, reviews = 0;
+  let bbox = [.1,.2,.6,.3];
   const wait = async test => {
     for (let i=0; i<250; i++) {
       if (test()) return;
@@ -42,9 +43,9 @@ async function qaWorkspace(window, root, check) {
       const pages = parts.map((part, i) => {
         const start = pos;
         pos += part.length;
-        const at = part.indexOf('$$x^2$$');
-        return { number:i+1, start, end:pos, issues:[], formulas:at < 0 ? [] :
-          [{ start:start+at, end:start+at+7, latex:'x^2', bbox:[.1,.2,.6,.3] }] };
+        const match = /\$\$(.+?)\$\$/.exec(part);
+        return { number:i+1, start, end:pos, issues:[], formulas:match ?
+          [{ start:start+match.index, end:start+match.index+match[0].length, latex:match[1], bbox }] : [] };
       });
       return { source:input, md:input, path:PathUtils.join(root,'synthetic.md'), sourcePath:PathUtils.join(root,'synthetic.pdf'),
         mapped, problem, canUndo:!!prior, text, pages };
@@ -67,6 +68,18 @@ async function qaWorkspace(window, root, check) {
       else parts = [text];
     };
     undoPageChange = async () => { parts = prior; prior = null; };
+    const regions = [];
+    reparseFormula = async (doc, n, f, region) => {
+      if (n !== 1 || doc.pages[n-1].formulas[0] !== f) throw new Error('Wrong equation selected');
+      regions.push(region);
+      return 'x^3\\tag{4}';
+    };
+    saveFormulaChange = async (doc, n, f, latex) => {
+      if (conflict) throw new Error('Synthetic formula conflict');
+      if (n !== 1 || doc.pages[n-1].formulas[0] !== f) throw new Error('Wrong equation saved');
+      prior = parts.slice();
+      parts[0] = parts[0].slice(0,f.start+2) + latex + parts[0].slice(f.end-2);
+    };
     chooseExportFolder = async () => root;
     exportMarkdown = async (md, folder) => { exported.push({ md,folder }); };
     showReview = (_, selected, index) => { if (selected[0] === input && index === 499) reviews++; };
@@ -117,10 +130,53 @@ async function qaWorkspace(window, root, check) {
     check(find('h1').textContent === 'Second' && get('undo').disabled, 'WS14', '恢复上次保存前的版本');
     await close();
 
+    parts[0] = 'Before $$x^2\\tag{4}$$ After\n\n';
+    await open();
+    find('.mineru-locate').click();
+    await click('formula');
+    check(get('formula-original').textContent.includes('x^2') && !get('recognize').disabled &&
+      get('page').disabled && !regions.length, 'WF01', '选中公式显示原稿和版面选区，不自动提交');
+    await click('recognize');
+    check(regions.length === 1 && regions[0].every((v,i) => v === bbox[i]) && !prior &&
+      get('editor').value.includes('x^3'), 'WF02', '仅对指定框请求识别，返回候选不写回');
+    inputText('x^4\\tag{9}');
+    await click('preview');
+    check(get('status').dataset.error === 'true' && get('save').disabled, 'WF03', '改动原公式编号会阻止提交');
+    inputText('x^4');
+    await click('preview');
+    check(get('new').textContent.includes('\\tag{4}') && !get('save').disabled, 'WF04', '校正候选后差异预览显示保留的编号');
+    accept = false;
+    await click('save');
+    check(!prior && parts[0].includes('x^2'), 'WF05', '拒绝确认时不替换公式');
+    accept = conflict = true;
+    await click('save');
+    check(!prior && get('editor').value.includes('x^4') && !busy, 'WF06', '写入冲突保留候选');
+    conflict = false;
+    await click('save');
+    check(parts[0].startsWith('Before $$x^4') && parts[0].endsWith('\\tag{4}$$ After\n\n')
+      && !get('undo').disabled, 'WF07', '单项保存保留分隔符与相邻正文');
+    bbox = undefined;
+    await click('undo');
+    check(parts[0].includes('x^2') && !prior, 'WF08', '单公式保存可撤销');
+    find('.mineru-locate').click();
+    await click('formula');
+    check(get('recognize').disabled && get('auto').disabled, 'WF10', '缺少定位时必须手工框选才能提交');
+    await click('region');
+    const rect = get('canvas').getBoundingClientRect();
+    for (const [event,x,y] of [['pointerdown',.8,.5],['pointermove',.4,.4],['pointerup',.2,.3]]) {
+      get('canvas').dispatchEvent(new window.PointerEvent(event, { pointerId:1, clientX:rect.left + rect.width*x,
+        clientY:rect.top + rect.height*y, button:0, bubbles:true }));
+    }
+    await click('recognize');
+    check(regions.length === 2 && regions[1].every((v,i) => Math.abs(v-[.2,.3,.8,.5][i]) < .01),
+      'WF09', '反向拖框坐标按原页归一化，未提交其它区域');
+    await click('discard');
+    await close();
+    parts[0] = '# First\n\n$$x^2$$\n\n';
     mapped = false;
     await open();
     await click('next');
-    check(!get('warning').hidden && find('.mineru-locate').disabled && get('markdown').textContent.includes('First')
+    check(!get('warning').hidden && find('.mineru-locate').disabled && get('formula').hidden && get('markdown').textContent.includes('First')
       && get('markdown').textContent.includes('Second'), 'WS15', '缺失映射时 PDF 独立翻页，整篇显示且禁定位');
     await click('edit');
     inputText('# Edited entire document\n');
@@ -140,7 +196,7 @@ async function qaWorkspace(window, root, check) {
       && get('next').disabled && get('edit').textContent === 'Edit', 'WS17', '英文界面准确跳转长文末页，仅渲染对应页');
     await click('review');
     await wait(() => !workspaceDialog);
-    check(reviews === 1 && released === 3, 'WS18', '切至同一篇同一页质量复核并释放 PDF 资源');
+    check(reviews === 1 && released === 4, 'WS18', '切至同一篇同一页质量复核并释放 PDF 资源');
     problem = 'Original changed';
     await open();
     check(get('edit').disabled && get('undo').disabled && get('warning').textContent === problem,
@@ -148,7 +204,7 @@ async function qaWorkspace(window, root, check) {
   }
   finally {
     await close();
-    ({ reviewDocument, verifyReview, saveManualPage, undoPageChange, openPDFView, chooseExportFolder,
+    ({ reviewDocument, verifyReview, saveManualPage, undoPageChange, openPDFView, reparseFormula, saveFormulaChange, chooseExportFolder,
       exportMarkdown, showReview, busy } = saved);
     window.confirm = saved.confirm;
     Zotero.Reader.open = saved.open;

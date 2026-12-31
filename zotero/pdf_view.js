@@ -45,6 +45,8 @@ async function openPDFView(window, doc) {
     const lib = host.pdfjsLib;
     task = lib.getDocument({
       data: new host.Uint8Array(data),
+      // The canvas belongs to Zotero's window, outside the iframe's font set.
+      disableFontFace: true,
       isEvalSupported: false, enableXfa: false, disableAutoFetch: true, useWorkerFetch: false,
       cMapUrl: base + 'web/cmaps/', standardFontDataUrl: base + 'web/standard_fonts/',
       wasmUrl: base + 'web/wasm/'

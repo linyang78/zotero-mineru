@@ -224,7 +224,7 @@ async function qaDiagnostics(get, check, waitFor) {
     get('copy-diagnostics').click();
     check(copied.includes('Task Center') && !copied.includes('Task Center ≥') && copied.includes('Page parsing ≥')
       && !copied.includes(secret) && get('upgrade').textContent.includes('Managed install'),
-      'DX04', '已验证托管服务在 1.12.0 仅提示缺少局部识别');
+      'DX04', '提示旧托管服务需更新才能局部识别');
     info.scheduler.server_version = '1.15.0';
     Object.assign(info, { engine:'cloud', edition:'cloud', caj:true });
     await refresh();
