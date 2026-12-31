@@ -169,6 +169,10 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.submit("shared", "interactive"), shared)
         self.assertEqual(self.submit("shared", "batch"), shared)
         self.assertEqual(self.jobs.lookup(shared)["position"], 1)
+        # Only prepared jobs compete for a slot. Compare priority after both are ready.
+        with self.s.changed:
+            self.assertTrue(self.s.changed.wait_for(
+                lambda: all(self.s.pending[key].pages for key in (shared, normal)), 5))
         self.s.control("resume", {})
         for key in (shared, normal):
             self.complete(self.take(key))

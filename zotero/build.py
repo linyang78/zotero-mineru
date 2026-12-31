@@ -64,7 +64,8 @@ def build(target=XPI, *, release=False):
     with ZipFile(target, "w") as archive:
         for name in ("manifest.json", "preferences.xhtml", "locale/en-US/zotero-mineru.ftl"):
             write(archive, name, (HERE / name).read_text(encoding="utf-8"))
-        scripts = ("language.js", "bootstrap.js", "notebook.js", "sync.js", "settings.js",
+        scripts = ("language.js", "bootstrap.js", "notebook.js", "notebook_notes.js",
+                   "notebook_query.js", "notebook_read.js", "sync.js", "settings.js",
                    "components.js", "installer.js", "tasks.js", "attachment.js", "storage.js", "storage_dialog.js",
                    "quality.js", "page_changes.js", "review.js", "pdf_view.js", "markdown_view.js", "workspace.js",
                    "history.js", "history_backup.js", "history_dialog.js", "columns.js", "library_status.js",

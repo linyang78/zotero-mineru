@@ -66,6 +66,10 @@ async function qaTransport(window, root, check) {
   const answer = await nlm(['notebook','query',book,'Question?','--source-ids',sid], account);
   check(answer.answer === 'Synthetic answer' && answer.sources_used[0] === sid &&
     answer.conversation_id === 'mock-conversation', 'C15', '仅验证模拟提问的来源参数与回答字段');
+  const fresh=await nlm(['notebook','query',book,'Which axis?','--source-ids',sid,
+    '--new-conversation','--timeout','60'],account);
+  check(fresh.question==='Which axis?' && fresh.citations?.['1']===sid &&
+    fresh.references?.[0]?.cited_text==='The rotor uses the q axis.','C16','实际 CLI 新会话、超时、来源与引文参数');
   for (const ext of ['md','pdf']) {
     const name = '合成 论文 & 中文 (1) – #1.' + ext;
     const local = PathUtils.join(root, 'test.' + ext);

@@ -30,6 +30,9 @@ Zotero.uiReadyPromise.then(async () => {
     if (mode === 'offline') {
       await qaFiles(window, root, check);
       await qaNotebook(window, root, check);
+      await qaNotebookNotes(window, root, check);
+      await qaNotebookQuery(window, root, check);
+      await qaNotebookRead(window, root, check);
       await qaTasks(window, root, check);
       await qaSync(window, root, check);
       await qaAttachment(window, root, check);

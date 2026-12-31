@@ -76,8 +76,13 @@ else:
             assert notebook_id == book and self.profile == "synthetic-qa"
             return [{"id":"mock-note", "title":"模拟", "content":"complete note", "preview":"complete"}]
 
-        def query(self, *, notebook_id, query_text, source_ids, conversation_id, timeout):
+        def query(self, *, notebook_id, query_text, source_ids, conversation_id, timeout, new_conversation=False):
             assert notebook_id == book and self.profile == "synthetic-qa"
+            if new_conversation:
+                assert 0 < timeout <= 60 and source_ids == [source_id] and query_text == "Which axis?"
+                return {"answer":"The rotor uses the q axis [1].","conversation_id":"mock-fresh",
+                        "sources_used":source_ids, "citations":{1:source_id}, "references":[{"citation_number":1,
+                        "source_id":source_id, "cited_text":"The rotor uses the q axis.", "chunk_id":"fixture-a"}]}
             assert source_ids == [source_id] and query_text == "Question?" and timeout > 0
             return {"answer":"Synthetic answer", "conversation_id":"mock-conversation", "sources_used":source_ids}
 

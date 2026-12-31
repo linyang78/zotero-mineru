@@ -6,6 +6,16 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## Gemini Notebook notes and questions in 2.5
+
+Select personal library items, open **Upload to Gemini Notebook**, choose a notebook and click **Notes and questions**. This opens a preview without uploading files. **Use collection name** fills the new notebook field. Check the IDs of existing notebooks with that name before selecting a destination.
+
+- Choose the local target first. **Preview notes** reads the remote notes. Select one, review the text and confirm **Import as Zotero note**. A changed remote note can be saved as a separate copy. Local edits, deleted notes and imports under other items block automatic duplication. Keep the private `zotero-mineru-imported-notes.json` in your profile. Zotero may sync the new note.
+- **Check sources for questions** matches your selection to current files, local upload receipts and ready notebook sources. Select sources, write a question or fill in a summary or key equation prompt. Confirm the notebook, sources and question before sending to Google. The CLI receives the question as a command argument. Avoid secrets. Importing the answer requires a separate confirmation.
+- Review claims against the original. Only an excerpt uniquely matched to a mapped page or a physical PDF page gets a verified page number. Missing evidence stays marked. A source edit that preserves its remote ID, title and status can go undetected.
+
+These features were tested with CLI 0.21.3 and simulated responses. Live Google behavior remains unverified. If the account, target or source changes, reopen the dialog and verify the selection again.
+
 ## Zotero library and PDF reader in 2.4
 
 Open **Tools → MinerU Status Filter** and choose selected items, the current collection or your personal library. **Scan locally** checks source digests, links, review flags and duplicate content. Filter the results and select matching attachments in Zotero. The optional **MinerU parsing**, **MinerU flags** and **MinerU sync record** columns are in the library column picker. They read a session cache. Scan again after external file changes.

@@ -8,7 +8,7 @@ The Gemini Notebook features depend on the community CLI maintained by **Jacob B
 
 **Gemini Notebook 联动由 Jacob Ben David（jacob-bd）及贡献者维护的 CLI 提供。** 插件调用单独安装的 `nlm` 程序完成浏览器登录、配置选择、读取笔记本、添加来源及命名。插件不打包 CLI，不要求启动 MCP 服务器，也不保存 Google 密码或 Cookie。登录存储、兼容性变化和使用限制请以上游说明为准。
 
-Version 1.13.0 checks the active profile with `nlm login --check` and uses `notebook create` and `source list`. Isolated CLI tests also checked the command formats for notes and questions. Importing notes and asking questions inside Zotero remain pending live validation. 1.13.0 核实了创建笔记本和查询来源的 CLI 接口。笔记导回与提问仅验证了模拟命令的输入输出，暂未开放实际功能。
+The extension verifies CLI profiles and notebook IDs before creating sources. Version 2.5 uses `nlm note list` and `nlm notebook query` with explicit source IDs and a fresh conversation. Tests used the installed 0.21.3 CLI with a simulated client. Live Google behavior remains unverified. 2.5 支持笔记导回与限定来源提问。使用 0.21.3 版 CLI 和模拟客户端验证，未实测真实账号。
 
 ## Processing and integrations · 文档处理与集成
 

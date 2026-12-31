@@ -130,7 +130,8 @@ def run(mode):
             document.showPage()
         document.save()
         config.update(pdf=str(pdf), longPdf=str(long_pdf))
-        scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js", "qa_sync.js",
+        scripts.extend(["qa_files.js", "qa_notebook.js", "qa_notebook_notes.js", "qa_notebook_query.js",
+                        "qa_notebook_read.js", "qa_tasks.js", "qa_sync.js",
                         "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js",
                         "qa_quality.js", "qa_page_changes.js", "qa_review.js",
                         "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js",

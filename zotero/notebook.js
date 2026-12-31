@@ -9,6 +9,7 @@ async function nlm(args, options = notebookOptions()) {
   const window = Zotero.getMainWindow();
   const login = args[0] === 'login';
   const checking = login && args.includes('--check');
+  const querying = args[0] === 'notebook' && args[1] === 'query';
   const creating = args[0] === 'notebook' && args[1] === 'create';
   if (options.profile) args = [...args, '--profile', options.profile];
   let child;
@@ -40,6 +41,7 @@ async function nlm(args, options = notebookOptions()) {
   try {
     await child.stdin.close();
     const [out, err, { exitCode }] = await Promise.all([read(child.stdout), read(child.stderr), child.wait()]);
+    if (querying && timedOut) throw new NotebookError(tr('提问超时，未自动重试。','Question timed out. No automatic retry.'));
     if (creating && (timedOut || exitCode !== 0)) throw new NotebookError(tr('未确认创建结果，请先刷新笔记本列表。', 'Creation unconfirmed. Refresh the notebook list before retrying.'));
     if (timedOut) throw new NotebookError(listing ? tr('获取列表超时，请检查网络。', 'Listing notebooks timed out. Check your connection.') : tr('等待超时，请先核对云端来源再重试。', 'Timed out. Check the notebook for new sources before trying again.'));
     if (exitCode !== 0) {
@@ -55,6 +57,7 @@ async function nlm(args, options = notebookOptions()) {
       if (/quota|rate.limit|too many requests|429\b|source limit/i.test(message)) {
         throw new NotebookError(tr('Gemini Notebook 配额不足或请求过于频繁。', 'Gemini Notebook quota or rate limit reached.'));
       }
+      if (querying) throw new NotebookError(tr('未收到回答，请核对笔记本后重试。','No answer received. Check the notebook before retrying.'));
       throw new Error(listing ? tr('无法读取笔记本。请检查网络及 nlm notebook list。', 'Cannot list notebooks. Check the connection and run nlm notebook list.') : tr('未确认上传成功，请核对云端来源。', 'Upload unconfirmed. Check your notebook sources.'));
     }
     if (checking) return out;
@@ -174,6 +177,7 @@ function notebookPicker(window) {
       </div>
       <div class="nb-line nb-controls">
         <span id="nb-collection"></span>
+        <button id="nb-use-name" disabled="disabled" data-en="Use collection name">填入分类名</button>
         <button id="nb-bind" disabled="disabled" data-en="Bind Collection">绑定当前分类</button>
       </div>
       <div class="nb-line">
@@ -189,6 +193,7 @@ function notebookPicker(window) {
       <p id="nb-note"></p>
       <div id="nb-status" role="status" aria-live="polite" data-en="Loading notebooks…">正在获取笔记本列表…</div>
       <footer class="nb-line">
+        <button id="nb-read" disabled="disabled" data-en="Notes and questions…">笔记与提问…</button>
         <button id="nb-cancel" data-en="Cancel">取消</button>
         <button id="nb-upload" disabled="disabled" data-en="Upload">上传</button>
       </footer>
@@ -243,7 +248,8 @@ async function showNotebook(window, items) {
       ? collection.name + (bound ? ' → ' + bookLabel(bound) : '') : tr('未选择 Zotero 分类', 'No Zotero collection selected');
     get('bind').textContent = bound ? tr('解除绑定', 'Unbind Collection') : tr('绑定当前分类', 'Bind Collection');
     get('bind').disabled = !collectionKey || (!bound && !list.value);
-    get('open').disabled = get('refresh').disabled = !list.value;
+    get('use-name').disabled = !collectionKey || name.disabled;
+    get('read').disabled = get('open').disabled = get('refresh').disabled = !list.value;
     if (!notebooks.length || dialog.dataset.preview === 'loading' || dialog.dataset.preview === 'error') return;
     status.textContent = !list.options.length ? tr('没有匹配的笔记本。', 'No matching notebooks.')
       : !list.value ? tr('请选择目标笔记本。', 'Select a destination notebook.') : !count ? tr('没有勾选待上传的来源。', 'No uploads selected.')
@@ -379,6 +385,19 @@ async function showNotebook(window, items) {
     if (NOTEBOOK_ID.test(list.value)) Zotero.launchURL('https://notebook.google.com/notebook/' + list.value);
   };
   const name = get('name');
+  get('read').onclick = () => {
+    try {
+      const book = notebooks.find(b => b.id === list.value);
+      if (book && !uploading) showNotebookRead(window,items,book,account);
+    }
+    catch (error) { status.textContent=error.message; }
+  };
+  get('use-name').onclick = () => {
+    if (!collectionKey || name.disabled) return;
+    name.value=collection.name;
+    name.oninput();
+    name.focus();
+  };
   name.oninput = () => { get('create').disabled = !db || !name.value.trim(); };
   get('create').onclick = async () => {
     const title = name.value.trim();
@@ -389,7 +408,16 @@ async function showNotebook(window, items) {
     try {
       await verifyAccount();
       if (!dialog.open) return;
+      const before = await nlm(['notebook','list'],options);
+      if (!dialog.open) return;
+      if (!Array.isArray(before) || !before.every(valid)) throw notebookImportConflict();
+      const same = before.filter(b=>b.title.trim().normalize('NFC').toLowerCase()===title.normalize('NFC').toLowerCase());
+      if (same.length) throw new NotebookError(tr('已有同名笔记本，请核对 ID 后选择或改名。','Name already used. Check IDs before selecting or use another name.')+' '+same.map(b=>b.id).join(', '));
       const book = await createNotebook(title, options);
+      if (!dialog.open) return;
+      if (book.title!==title || before.some(b=>b.id===book.id)) throw notebookImportConflict();
+      await verifyAccount();
+      await verifiedNotebook(book.id,options,title);
       if (!dialog.open) return;
       if (!valid(book)) throw new NotebookError(tr('未确认新笔记本，请先检查列表。', 'Creation unconfirmed. Check the notebook list.'));
       notebooks.unshift({ source_count:0, ...book });
@@ -552,6 +580,7 @@ async function showNotebook(window, items) {
     await closed;
   }
   finally {
+    window.document.getElementById('mineru-read')?.close();
     dialog.remove();
     notebookDialog = null;
   }

@@ -211,6 +211,8 @@ async function qaNotebook(window, root, check) {
     const user = 'a'.repeat(64), user2 = 'b'.repeat(64);
     collection = { key:'TESTCOL1', libraryID:1, name:'合成分类' };
     await open([lateMD], [], user);
+    el('use-name').click();
+    check(el('name').value===collection.name && !list.length,'N46','仅填入分类名，未创建或上传');
     await change('name','新建测试');
     el('create').click();
     await until(() => el('list').value && notebookDialog.dataset.preview === 'ready');
@@ -219,6 +221,11 @@ async function qaNotebook(window, root, check) {
       'N29', '新建并打开目标不会上传文档');
     await open([lateMD], books, user);
     await change('list', id);
+    await change('name',title);
+    el('create').click();
+    await until(()=>!el('create').disabled);
+    check(el('status').textContent.includes(id) && el('status').textContent.includes(other) &&
+      list.length===2 && !el('read').disabled,'N47','重名时只展示目标 ID，不自动创建或选择');
     el('bind').click();
     await until(() => el('bind').textContent === '解除绑定');
     check(!calls.length && el('collection').textContent.includes('合成分类'), 'N30', '绑定当前分类，无隐式上传');
