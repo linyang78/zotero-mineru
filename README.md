@@ -6,6 +6,20 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## Export documents in 2.6
+
+Select parsed items and right-click **MinerU: Export Documents**. Choose one format and a trusted folder. Each document gets its own new subfolder. The original **Export Markdown and Images** command remains available. The service can be offline.
+
+| Format | What to open |
+| --- | --- |
+| Word | Open `document.docx`. Editable equations use the installed Office 16 MathML converter. If it is missing, choose LaTeX. An unsupported formula stays visible as source text with a warning. |
+| LaTeX | Compile `paper.tex` with XeLaTeX and shell escape disabled. Use a distribution with ctex and Fandol. Unsupported formulas are escaped and preserved in `unsupported-formulas.json`. |
+| Tables | Open `tables.json` for text, units, formula source and the Zotero link. Each UTF-8 CSV protects against formula evaluation with a leading apostrophe where needed. Use JSON to recover the original values. |
+| Obsidian | Copy the whole folder into a trusted vault. Open `Zotero.md` for links to the original item and `paper.md`. |
+| Agentero | Use `agentero.zip` with a compatible MinerU result reader. Page locations require compatible original layout data. This export does not update a vault. |
+
+Check the export report, especially before sharing. Bundles may include layout text from before your edits, source identifiers and local figures. Common external embeds are removed from rendered Markdown and the original is retained as text. Only open trusted material. Word and LaTeX require readable local images. They reflow two-column pages into one reading order. Tables support Markdown and simple HTML grids. Review merged cells, complex diagrams and handwritten corrections in the source.
+
 ## Gemini Notebook notes and questions in 2.5
 
 Select personal library items, open **Upload to Gemini Notebook**, choose a notebook and click **Notes and questions**. This opens a preview without uploading files. **Use collection name** fills the new notebook field. Check the IDs of existing notebooks with that name before selecting a destination.

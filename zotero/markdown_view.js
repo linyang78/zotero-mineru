@@ -132,6 +132,7 @@ async function renderMarkdown(window, container, doc, page, onLocate) {
   function math(formula) {
     const display = /^(?:\$\$|\\\[)/.test(doc.text.slice(formula.start, formula.start + 2));
     const wrap = el('span'), content = el('span');
+    wrap.mineruEquation = {type:'formula',latex:formula.latex,display};
     wrap.className = 'mineru-formula' + (display ? ' display' : '');
     content.className = 'mineru-math';
     let rendered;

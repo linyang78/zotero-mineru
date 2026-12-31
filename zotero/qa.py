@@ -136,7 +136,8 @@ def run(mode):
                         "qa_quality.js", "qa_page_changes.js", "qa_review.js",
                         "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js",
                         "qa_history.js", "qa_history_backup.js", "qa_history_dialog.js",
-                        "qa_columns.js", "qa_library_status.js", "qa_collection_rules.js", "qa_reader_sidebar.js"])
+                        "qa_columns.js", "qa_library_status.js", "qa_collection_rules.js", "qa_reader_sidebar.js",
+                        "qa_docx.js", "qa_export_latex.js", "qa_export_bundle.js", "qa_formats.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

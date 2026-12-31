@@ -2,6 +2,10 @@
 
 在 Windows 个人文库中右键识别论文，导出 Markdown 和配图，或将选中的文件批量上传到 Gemini Notebook。插件使用 Zotero 原生菜单，适用于 Zotero 10，已在 10.0.12 上验证。
 
+## 导出与迁移
+
+选中已识别文献，右键使用 **MinerU 多格式导出**，按需选择 Word、LaTeX、表格、Obsidian 或 Agentero。详见[导出说明与格式限制](../README.zh-CN.md#26-多格式导出)。
+
 ## 笔记导回与提问
 
 选中文献，在 Gemini Notebook 上传窗口选定目标，再打开 **笔记与提问**。可预览笔记、核对已上传的来源、逐条确认导回。详见[账号边界与页码核对](../README.zh-CN.md#25-笔记导回与提问)。

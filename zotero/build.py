@@ -69,7 +69,8 @@ def build(target=XPI, *, release=False):
                    "components.js", "installer.js", "tasks.js", "attachment.js", "storage.js", "storage_dialog.js",
                    "quality.js", "page_changes.js", "review.js", "pdf_view.js", "markdown_view.js", "workspace.js",
                    "history.js", "history_backup.js", "history_dialog.js", "columns.js", "library_status.js",
-                   "collection_rules.js", "reader_sidebar.js")
+                   "collection_rules.js", "reader_sidebar.js", "docx.js", "export_latex.js", "export_bundle.js",
+                   "formats.js")
         write(archive, "bootstrap.js", installer + katex() + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 

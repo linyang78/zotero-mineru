@@ -51,6 +51,10 @@ Zotero.uiReadyPromise.then(async () => {
       await qaLibraryStatus(window, root, check);
       await qaCollectionRules(window, root, check);
       await qaReaderSidebar(window, root, check);
+      await qaDocx(window,root,check);
+      await qaExportLatex(window,root,check);
+      await qaExportBundle(window,root,check);
+      await qaFormats(window,root,check);
     }
   }
   catch (e) {

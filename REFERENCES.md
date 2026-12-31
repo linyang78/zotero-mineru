@@ -16,6 +16,8 @@ Version history uses Zotero's local file APIs and the built-in difference viewer
 
 The Word copy command follows [Microsoft 365 MathML clipboard support](https://learn.microsoft.com/en-us/office/math/mathml#clipboard-support). It reuses the local KaTeX output. No Microsoft binaries, stylesheets or fonts are distributed. Word 复制使用本地生成的 MathML，未随包分发 Office 程序、转换样式表或字体。
 
+Word export uses the local Office 16 MML2OMML.XSL stylesheet to create [Office Math](https://learn.microsoft.com/en-us/office/math/) in a DOCX. LaTeX output targets [XeTeX](https://ctan.org/pkg/xetex) with [ctex](https://ctan.org/pkg/ctex) and Fandol. These components are supplied by the user’s installations. Word 导出调用已安装的 Office 16 转换器。编译中文 LaTeX 需要本机 TeX 发行版，插件不分发这些组件。
+
 The 2.0.1 recovery and diagnostic changes use the existing Windows PowerShell, Python SQLite and Zotero APIs. No new runtime dependency or license is required. 2.0.1 的恢复与诊断改动沿用原有依赖及许可。
 
 The XPI includes the [KaTeX 0.19.6](https://www.npmjs.com/package/katex/v/0.19.6) JavaScript distribution for local MathML generation. The [MIT notice](zotero/vendor/KATEX-LICENSE.txt) is also embedded in the XPI. The PDF pane uses the copy of [PDF.js](https://github.com/mozilla/pdf.js) supplied by Zotero. 插件内置 KaTeX 0.19.6 的 JavaScript 与 MIT 许可，使用 Zotero 自带的 PDF.js 显示原页。排版不依赖外部网站或在线字体。

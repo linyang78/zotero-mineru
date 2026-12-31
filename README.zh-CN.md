@@ -4,6 +4,20 @@
 
 Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接口。默认用 [MinerU](https://github.com/opendatalab/MinerU) 在本机以 Advanced 档识别 PDF 和 CAJ。也可逐批选择 MinerU 官方云端 VLM。插件另提供独立的 Google Gemini Notebook 上传操作。
 
+## 2.6 多格式导出
+
+在个人文库中选中已识别的文献，右键选择 **MinerU 多格式导出**。选好格式，再选可信的本机目录。每份文献单独创建目录，重名时自动编号。原有 **导出 Markdown 和图片** 命令仍可使用。无需启动识别服务。
+
+| 格式 | 交付文件与使用方式 |
+| --- | --- |
+| Word | 打开 `document.docx`。可编辑公式依赖本机 Office 16 的公式转换器。缺少转换器时可选 LaTeX。个别不能转换的公式保留源码并提示。 |
+| LaTeX | 使用装有 ctex 和 Fandol 的 XeLaTeX，关闭 shell escape 编译 `paper.tex`。不支持的公式会转义显示，源码另存为 `unsupported-formulas.json`。 |
+| 表格 | `tables.json` 保留单元格内容、单位、公式源码和 Zotero 链接。每表另有 UTF-8 CSV。可能触发电子表格公式的单元格会加单引号，请从 JSON 获取原值。 |
+| Obsidian | 将整个目录放入可信仓库，打开 `Zotero.md` 跳转至原条目或 `paper.md`。 |
+| Agentero | 将 `agentero.zip` 交给兼容的 MinerU 结果读取器。原页坐标依赖有效版面数据。导出不会修改知识库。 |
+
+分享前请查看导出提示。文档包可能包含手改前的原始版面正文、本机来源键和配图。常见外部嵌入会从可渲染 Markdown 中移除，原稿另存为文本。仅打开可信资料。Word 与 LaTeX 需要可读取的本机配图，不复刻双栏分页。表格支持 Markdown 和简单 HTML 网格，合并单元格、复杂图形和手改内容请与原文核对。
+
 ## 2.5 笔记导回与提问
 
 在个人文库中选择文献，右键打开 **MinerU 上传到 Gemini Notebook**，选定笔记本，再点 **笔记与提问**。打开预览不会上传文件。**填入分类名** 只填写新建名称。同名时请根据 ID 选择已有目标，或修改名称再创建。

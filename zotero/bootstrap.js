@@ -13,6 +13,7 @@ async function startup({ id }) {
         setEnabled(!busy && items.length > 0);
       },
       onCommand(event, { items }) {
+        if (action === 'formats') return showFormatExport(event.target.ownerGlobal,items);
         if (action === 'workspace') return showWorkspace(event.target.ownerGlobal, items);
         return run(event.target.ownerGlobal, items, action);
       }
@@ -24,7 +25,8 @@ async function startup({ id }) {
             command('MinerU 导出 Markdown 和图片…', 'MinerU: Export Markdown and Images…', 'export'),
             command('MinerU 上传到 Gemini Notebook…', 'MinerU: Upload to Gemini Notebook…', 'notebook'),
             command('MinerU 官方云端识别 PDF / CAJ…', 'MinerU: Parse PDF / CAJ in the Cloud…', 'cloud'),
-            command('MinerU PDF 与 Markdown 对照…', 'MinerU: PDF and Markdown Workspace…', 'workspace')]
+            command('MinerU PDF 与 Markdown 对照…', 'MinerU: PDF and Markdown Workspace…', 'workspace'),
+            command('MinerU 多格式导出…','MinerU: Export Documents…','formats')]
   });
   Zotero.MinerULocal = { initPreferences };
   await Zotero.PreferencePanes.register({
@@ -87,6 +89,7 @@ function shutdown() {
   unregisterReaderSidebar();
   unregisterColumns();
   libraryStatusDialog?.close();
+  for (const dialog of formatDialogs) dialog.close();
   endBatchLease();
   taskDialog?.close();
   storageDialog?.close();

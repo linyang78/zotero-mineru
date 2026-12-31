@@ -488,9 +488,9 @@ async function qaFiles(window, root, check) {
     });
     popup.dispatchEvent(new window.Event('popupshowing'));
     const labels = [...popup.querySelectorAll('menuitem[label^="MinerU"]')].map(node => node.getAttribute('label'));
-    check(labels.length === 5 && labels.every(text => !/\p{Script=Han}/u.test(text)) &&
+    check(labels.length === 6 && labels.includes('MinerU: Export Documents…') && labels.every(text => !/\p{Script=Han}/u.test(text)) &&
       labels.some(text => text.includes('Upload to Gemini Notebook')) &&
-      labels.some(text => text.includes('PDF and Markdown Workspace')), 'F66', '五个右键菜单按当前语言切换到英文');
+      labels.some(text => text.includes('PDF and Markdown Workspace')), 'F66', '六个右键菜单按当前语言切换到英文');
     popup.dispatchEvent(new window.Event('popuphidden'));
     window.confirm = text => { consent = text; return false; };
     request = () => { throw new Error('unexpected submission'); };
