@@ -19,6 +19,7 @@ import cloud
 from agentero.bridge import create_router
 from engine import Jobs, ROOT, TOKEN, Tier, Priority
 from review_pages import submit_pages
+from semantic import semantic_search
 from status import identity, service_build
 
 BUILD = service_build()
@@ -43,6 +44,12 @@ class PageRequest(BaseModel):
     provider: Literal["local", "cloud"]
     confirm_cloud: bool = Field(default=False, strict=True)
     region: list[StrictFloat] | None = None
+
+
+class SemanticRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    query: str
+    passages: list[str]
 
 
 class Control(BaseModel):
@@ -188,6 +195,23 @@ def create_app(jobs, token, gpu, *, install_id=None):
         except (ValueError, OSError):
             raise HTTPException(400, "保存失败。请检查 Token 格式与当前 Windows 账户。") from None
         return {"configured": True}
+
+    @app.post("/semantic", dependencies=[Depends(auth), Depends(submission)])
+    async def semantic(request: Request, response: Response):
+        # Avoid reflecting passages in validation errors or storing them in the job journal.
+        length = request.headers.get("content-length", "")
+        if (not length.isdecimal() or not 0 < int(length) <= 2 * 1024**2
+                or request.headers.get("content-type", "").split(";")[0] != "application/json"):
+            raise HTTPException(400, "Invalid semantic search request.")
+        try:
+            data = SemanticRequest.model_validate_json(await request.body())
+            scores = await asyncio.to_thread(semantic_search, data.query, data.passages)
+        except ValueError:
+            raise HTTPException(400, "Invalid semantic search input.") from None
+        except RuntimeError:
+            raise HTTPException(503, "Check the local E5 model and CPU dependencies.") from None
+        response.headers["Cache-Control"] = "no-store"
+        return {"scores": scores}
 
     @app.post("/control", dependencies=[Depends(auth)])
     def control(command: Control, response: Response):

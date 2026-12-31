@@ -3,9 +3,9 @@
     "mineru-local@local.zotero": {
       "updates": [
         {
-          "version": "2.6.0",
-          "update_link": "https://github.com/linyang78/zotero-mineru/releases/download/v2.6.0/zotero-mineru.xpi",
-          "update_hash": "sha256:31b31356d4670f46a6638a47ffa619b6133ef171653062a06bbc7080d19b3359",
+          "version": "3.0.0",
+          "update_link": "https://github.com/linyang78/zotero-mineru/releases/download/v3.0.0/zotero-mineru.xpi",
+          "update_hash": "sha256:5e8b8b590270ab69686488bc21e05399039926035d708dda31c64d156f420df4",
           "applications": {
             "zotero": {
               "strict_min_version": "10.0",

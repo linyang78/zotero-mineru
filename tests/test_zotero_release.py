@@ -31,6 +31,8 @@ class ReleaseTest(unittest.TestCase):
             with ZipFile(installer) as archive:
                 self.assertIsNone(archive.testzip())
                 self.assertIn("components.ps1", archive.namelist())
+                self.assertIn("semantic.py", archive.namelist())
+                self.assertFalse(any(name.startswith("models/") for name in archive.namelist()))
                 self.assertEqual(json.loads(archive.read("zotero/manifest.json")), manifest)
                 self.assertFalse(any(name.startswith(".") or ".." in name for name in archive.namelist()))
             app = manifest["applications"]["zotero"]
@@ -39,6 +41,14 @@ class ReleaseTest(unittest.TestCase):
             update, = published["addons"][app["id"]]["updates"]
             self.assertEqual(update["update_link"], f"{REPO}/releases/download/v{manifest['version']}/zotero-mineru.xpi")
             self.assertEqual(update["update_hash"], "sha256:" + hashlib.sha256(package.read_bytes()).hexdigest())
+
+    def test_installer_dependencies_have_versions_and_hashes(self):
+        for name in ("cloud.lock", "gpu.lock", "notebook.lock"):
+            lines = (HERE.parent / name).read_text(encoding="utf8").splitlines()
+            requirements = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+            self.assertTrue(requirements)
+            for line in requirements:
+                self.assertRegex(line, r"^[\w.-]+==[\w.+-]+(?: --hash=sha256:[0-9a-f]{64})+$", name)
 
     def test_english_readme_has_no_cjk_and_uses_new_filename(self):
         readme = (HERE.parent / "README.md").read_text(encoding="utf-8")

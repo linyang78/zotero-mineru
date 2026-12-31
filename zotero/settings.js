@@ -86,6 +86,9 @@ function serviceSummary(info, offline = false) {
     if (supportsGPUControls(scheduler) && info.api_version === 1) available.push(gpu);
     else missing.push(gpu + ' ≥ 2.2.0');
   }
+  if (supported('3.0.0') && info.api_version === 1) {
+    available.push(tr('语义检索接口（需另装本机 E5 和 CPU 依赖）','Semantic search API (requires local E5 and CPU dependencies)'));
+  }
   const capabilities = tr('服务支持 · ', 'Service supports · ') + (available.join(' · ') || '—') +
     (missing.length ? '\n' + tr('尚不可用，最低服务版本 · ', 'Unavailable, minimum service versions · ') + missing.join(' · ') : '');
   let upgrade = '';

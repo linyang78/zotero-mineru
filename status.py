@@ -35,7 +35,7 @@ def check_health(info, root):
 def service_build():
     root = Path(__file__).resolve().parent
     digest = hashlib.sha256()
-    for name in ("server.py", "engine.py", "job_store.py", "review_pages.py", "caj.py", "agentero/bridge.py", "status.py",
+    for name in ("server.py", "engine.py", "job_store.py", "review_pages.py", "semantic.py", "caj.py", "agentero/bridge.py", "status.py",
                  "scheduler.py", "gpu_policy.py", "gpu_worker.py", "doc_cost.py", "cloud.py"):
         digest.update(hashlib.sha256((root / name).read_bytes()).digest())
     return digest.hexdigest()[:16]

@@ -48,3 +48,7 @@ The Windows installer uses [GPU package hashes](gpu.lock), [cloud helper hashes]
 See [requirements.txt](requirements.txt) for the pinned inference stack. Packages and model weights are obtained separately during setup. Upstream licensing terms apply to the respective components. Mentioning a project does not imply affiliation or endorsement.
 
 具体推理依赖版本见 [requirements.txt](requirements.txt)。安装脚本单独获取依赖与权重。上游项目的许可分别适用于各自组件。本项目为独立集成，不代表上述项目或 Google 官方。
+
+## Optional multilingual search
+
+[Multilingual E5 Small](https://huggingface.co/intfloat/multilingual-e5-small) by intfloat and contributors is available under MIT. Local ranking uses [ONNX Runtime](https://github.com/microsoft/onnxruntime) on the CPU and [Hugging Face Tokenizers](https://github.com/huggingface/tokenizers). See [model hashes, setup and validation](docs/validation-3.0.md). 可选语义检索使用本机模型。模型权重和分词器文件均由用户另行获取，安装包不分发。

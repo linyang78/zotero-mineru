@@ -40,7 +40,10 @@ def run_headless(exe, root, timeout, *, real_home=False):
     if not real_home:
         keys.extend(["APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME"])
     for key in keys:
-        (root / key).mkdir()
+        folder = root / key
+        folder.mkdir(exist_ok=True)
+        if folder.is_symlink() or folder.is_junction():
+            raise ValueError("Test environment must stay inside the isolated directory")
         env[key] = str(root / key)
     block = c.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in sorted(env.items())) + "\0")
     name = "ZoteroQA_" + uuid.uuid4().hex
