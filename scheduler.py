@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -49,13 +50,15 @@ class Document:
     def promote(self, priority):
         if PRIORITY[priority] < PRIORITY[self.priority]:
             self.priority = priority
+            self.state["priority"] = priority
 
     def rank(self, now):
         priority = PRIORITY[self.priority]
         waited = now - self.created
         # A long-waiting document eventually outranks all new arrivals, including short ones.
         cost = (int(self.heavy), int(self.estimate // 5)) if waited < 135 else (0, 0)
-        return max(0, priority - int(waited // 45)), cost, self.created, self.sequence
+        rank = -1 if self.state.get("pinned") or waited >= 135 else max(0, priority - int(waited // 45))
+        return rank, cost, self.created, self.sequence
 
     def update_estimate(self, model):
         self.estimate = model.estimate_duration(self.pages, self.tier, self.features)
@@ -73,7 +76,7 @@ class Slot:
 
 
 DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, max_workers=2,
-                service_idle_seconds=0)
+                service_idle_seconds=0, strategy="balanced")
 
 
 class Scheduler:
@@ -90,6 +93,8 @@ class Scheduler:
         self.cpu = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-prep")
         self.pending = {}
         self.slots = []
+        self.calibration = "idle"
+        self.cancel_calibration = threading.Event()
         self.paused = self.releasing = self.exiting = False
         self.reason = ""
         self.next_sample = self.serial_until = 0
@@ -102,7 +107,7 @@ class Scheduler:
             return
 
         from gpu_policy import Monitor, Policy
-        from gpu_worker import Worker, read_profile
+        from gpu_worker import Worker
 
         self.monitor = monitor or Monitor()
         self.name = self.monitor.name
@@ -114,7 +119,8 @@ class Scheduler:
         if profile is None and config_path:
             calibrated = config_path.with_name("gpu-profile.json")
             if calibrated.is_file():
-                self.profile = read_profile(calibrated, self.name)
+                from benchmark_gpu import verified_profile
+                self.profile = verified_profile(calibrated, self.monitor)
         self.thread = threading.Thread(target=self._loop, name="gpu-scheduler", daemon=True)
         self.thread.start()
 
@@ -123,6 +129,8 @@ class Scheduler:
         bounds = {"idle_seconds":(30, 3600), "secondary_idle_seconds":(5, 300), "service_idle_seconds":(300, 86400),
                   "reserve_mib":(4096, 16384), "max_workers":(1, 2)}
         for name, value in settings.items():
+            if name == "strategy" and value in ("balanced", "fast", "low", "simulation"):
+                continue
             if name == "service_idle_seconds" and type(value) is int and value == 0:
                 continue
             if name not in bounds or type(value) is not int or not bounds[name][0] <= value <= bounds[name][1]:
@@ -133,7 +141,23 @@ class Scheduler:
         if self.cloud_only and (action != "configure" or set(options) != {"service_idle_seconds"}):
             raise ValueError("轻量版不支持 GPU 调度。")
         with self.changed:
-            if action == "configure":
+            if action == "cancel_calibration" or (action == "release" and self.calibration == "running"):
+                self.cancel_calibration.set()
+                if action == "release":
+                    self.paused = True
+            elif self.calibration == "running":
+                raise ValueError("正在校准 GPU，请完成或取消校准后再操作。")
+            elif action == "calibrate":
+                if (not self.config_path or self.jobs.stopping or self.slots or self.pending or self.jobs.preparing
+                        or any(s["status"] in ("queued", "running") for s in self.jobs.jobs.values())):
+                    raise ValueError("请先完成任务并释放 GPU。")
+                reserve = max(self.settings["reserve_mib"], 5120)
+                if (self.memory.get("free_mib") or 0) < 10752 + reserve:
+                    raise ValueError("空闲显存不足，暂时无法校准。")
+                self.cancel_calibration.clear()
+                self.calibration = "running"
+                self.cpu.submit(self._calibrate, reserve)
+            elif action == "configure":
                 updated = {**self.settings, **self._validated(options)}
                 if self.config_path:
                     self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +178,31 @@ class Scheduler:
                 raise ValueError("未知控制指令。")
             self.next_sample = 0
             self.changed.notify_all()
+
+    def _calibrate(self, reserve):
+        outcome = "failed"
+        try:
+            from benchmark_gpu import benchmark, verified_profile
+            path = benchmark(self.config_path.parent.parent / ".work", reserve, self.cancel_calibration)
+            modes = verified_profile(path, self.monitor)
+            with self.changed:
+                if not self.cancel_calibration.is_set():
+                    profile = self.config_path.with_name("gpu-profile.json")
+                    pending = profile.with_suffix(".pending")
+                    shutil.copyfile(path, pending)
+                    pending.replace(profile)
+                    self.profile = modes
+                    outcome = "complete"
+        except Exception:
+            if not self.cancel_calibration.is_set():
+                logging.exception("GPU 校准未完成")
+        finally:
+            with self.changed:
+                if outcome != "complete" and self.cancel_calibration.is_set():
+                    outcome = "cancelled"
+                self.calibration = outcome
+                self.next_sample = 0
+                self.changed.notify_all()
 
     def _remaining(self):
         active = [doc for slot in self.slots for doc in slot.active.values()]
@@ -181,7 +230,9 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
-        return dict(server_version="1.11.0", mode="轻量云端" if self.cloud_only else mode,
+        if self.calibration == "running":
+            mode = "正在校准"
+        return dict(server_version="1.12.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
                     paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)
@@ -196,31 +247,74 @@ class Scheduler:
         self.next_sample = 0
         self.changed.notify_all()
 
+    def promote(self, job_id):
+        doc = self.pending.get(job_id)
+        if not doc or doc.state.get("cancel_requested"):
+            raise ValueError("只能置顶等待中的任务。")
+        doc.promote("interactive")
+        doc.state.update(priority="interactive", pinned=True)
+        self.jobs.record(doc.state)
+        self.changed.notify_all()
+
+    def cancel(self, job_id):
+        doc = self.pending.get(job_id)
+        if not doc:
+            doc = next((s.active[job_id] for s in self.slots if job_id in s.active), None)
+        if not doc:
+            raise ValueError("只能取消未完成的本地任务。")
+        doc.state.update(cancel_requested=True, wait_reason="正在取消")
+        if doc.pages and job_id in self.pending:
+            self._cancelled(doc)
+        else:
+            self.jobs.record(doc.state)
+        self.changed.notify_all()
+
+    def _cancelled(self, doc):
+        if not doc.state.pop("cancel_requested", False):
+            return False
+        self.pending.pop(doc.key, None)
+        doc.state.pop("wait_reason", None)
+        doc.state.update(cancelled=True, status="error", error="已取消本地识别。")
+        self.jobs.record(doc.state)
+        doc.temp.cleanup()
+        self.changed.notify_all()
+        return True
+
     def _prepare(self, doc):
+        with self.changed:
+            if self._cancelled(doc):
+                return
         try:
             ready = self.prepare(doc.source)
         except Exception as exc:
             with self.changed:
                 self.pending.pop(doc.key, None)
-                self._failed(doc, str(exc))
+                if not self._cancelled(doc):
+                    self._failed(doc, str(exc))
                 self.changed.notify_all()
             return
         with self.changed:
+            if self._cancelled(doc):
+                return
             doc.source, doc.pages, doc.heavy, *details = ready
             doc.features = details[0] if details else {}
             doc.update_estimate(self.costs)
             doc.state.update(pages=doc.pages, document_type=doc.features.get("kind", "普通"),
                              cost_basis=doc.features.get("basis", ""))
+            self.jobs.record(doc.state)
             self.changed.notify_all()
 
     def _failed(self, doc, error):
         self.failed += 1
         logging.error("MinerU task failed: %s", error)
         doc.state.update(status="error", error=error or "识别失败")
+        self.jobs.record(doc.state)
         doc.temp.cleanup()
 
     def _finish(self, slot, doc, pages, error):
         slot.last_used = time.monotonic()
+        if self._cancelled(doc):
+            return
         if error:
             self._failed(doc, error)
             return
@@ -239,6 +333,7 @@ class Scheduler:
                     pending.update_estimate(self.costs)
         doc.state.update(status="done", markdown=str(doc.dest / "paper.md"), pages=pages,
                          seconds=round(elapsed, 2))
+        self.jobs.record(doc.state)
         doc.temp.cleanup()
 
     def _retire(self, slot, *, failure=None, force=False):
@@ -255,6 +350,8 @@ class Scheduler:
         if failure:
             self.serial_until = time.monotonic() + 120
         for doc in slot.active.values():
+            if self._cancelled(doc):
+                continue
             if failure:
                 doc.failures += 1
             if doc.failures > 1:
@@ -262,6 +359,7 @@ class Scheduler:
             else:
                 doc.state.update(status="queued")
                 self.pending[doc.key] = doc
+                self.jobs.record(doc.state)
         self.changed.notify_all()
 
     def _collect(self):
@@ -284,6 +382,7 @@ class Scheduler:
         self.pending.pop(doc.key)
         slot.active[doc.key] = doc
         doc.state.update(status="running")
+        self.jobs.record(doc.state)
         try:
             doc.result.mkdir()
             slot.worker.submit(doc.key, doc.source, doc.result, doc.tier)
@@ -291,6 +390,11 @@ class Scheduler:
             self._retire(slot, failure=str(exc) or "提交到 GPU 失败", force=True)
 
     def _step(self):
+        if self.calibration == "running":
+            self.reason = "正在校准 GPU"
+            self.memory = self.monitor.sample()
+            self.memory["worker_mib"] = None  # Calibration has a separate pool of workers.
+            return
         self._collect()
         if self.releasing:
             while self.slots:
@@ -305,8 +409,10 @@ class Scheduler:
             self.next_sample = now + (1 if self.slots or self.pending else 5)
         heavy = any(doc.heavy for doc in active) or bool(ready and ready[0].heavy)
         expansion = now >= self.serial_until and self.settings["max_workers"] > 1
+        strategy = self.settings["strategy"]
         decision = self.policy.decide(
             self.memory, now=now, workers=len(self.slots), backlog=len(ready), active=len(active),
+            strategy=strategy,
             heavy=heavy, reserve_mib=self.settings["reserve_mib"], max_workers=self.settings["max_workers"],
             shared_verified=expansion and self.profile.get("shared", False),
             dual_verified=expansion and self.profile.get("dual", False),
@@ -322,6 +428,10 @@ class Scheduler:
         for slot in reversed(self.slots):
             idle = not slot.active and (self.paused or (not self.pending and not self.jobs.preparing))
             ttl = self.settings["idle_seconds" if slot.number == 1 else "secondary_idle_seconds"]
+            if strategy == "low":
+                ttl = min(ttl, 30)
+            elif strategy == "simulation":
+                ttl = 0
             if idle and now - slot.last_used >= ttl:
                 self._retire(slot)
                 return
@@ -368,6 +478,7 @@ class Scheduler:
                 self.monitor.close()
 
     def shutdown(self):
+        self.cancel_calibration.set()
         self.cpu.shutdown(wait=True)
         with self.changed:
             self.exiting = True

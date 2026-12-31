@@ -112,7 +112,7 @@ def run(mode):
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
     elif mode == "offline":
-        scripts.extend(["qa_files.js", "qa_notebook.js"])
+        scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

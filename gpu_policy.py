@@ -1,6 +1,7 @@
 """Read GPU 0 on this Windows workstation without opening a CUDA context."""
 
 import ctypes as ct
+import hashlib
 from collections import deque
 from dataclasses import dataclass
 
@@ -17,6 +18,7 @@ class Monitor:
 
     def __init__(self):
         self.name = "NVIDIA GPU"
+        self.hardware = ""
         self._nv = self._pdh = None
         self._gpu, self._query, self._counter = ct.c_void_p(), ct.c_void_p(), ct.c_void_p()
         try:
@@ -30,6 +32,10 @@ class Monitor:
             name = ct.create_string_buffer(128)
             if not nv.nvmlDeviceGetName(self._gpu, name, len(name)):
                 self.name = name.value.decode(errors="replace")
+            uuid, driver = ct.create_string_buffer(128), ct.create_string_buffer(128)
+            if (not nv.nvmlDeviceGetUUID(self._gpu, uuid, len(uuid))
+                    and not nv.nvmlSystemGetDriverVersion(driver, len(driver))):
+                self.hardware = hashlib.sha256(uuid.value + b":" + driver.value).hexdigest()
             pdh = ct.WinDLL("pdh.dll", winmode=0x800)
             if not pdh.PdhOpenQueryW(None, 0, ct.byref(self._query)):
                 key = r"\GPU Process Memory(*)\Dedicated Usage"
@@ -107,7 +113,7 @@ class Policy:
 
     def decide(self, memory, *, now, workers, backlog, active=0, heavy=False,
                reserve_mib=5120, max_workers=2, dual_verified=False, shared_verified=False,
-               primary_peak_mib=10752, secondary_peak_mib=12288):
+               primary_peak_mib=10752, secondary_peak_mib=12288, strategy="balanced"):
         total, free = memory.get("total_mib"), memory.get("free_mib")
         own, util = memory.get("worker_mib"), memory.get("utilization")
         if workers != self._workers:
@@ -139,6 +145,13 @@ class Policy:
 
         primary = max(primary_peak_mib, self._peak)
         reserve = max(reserve_mib, 4096)
+        if strategy in ("low", "simulation"):
+            shared_verified = dual_verified = False
+        if strategy == "simulation":
+            reserve = max(reserve, 8192)
+            if spike and workers:
+                self._recover_at = now + 30
+                return Decision(0, True, "仿真优先，检测到外部显存需求增长")
         if free < 4096 or (workers < 2 and free < reserve):
             self._recover_at = now + 30
             return Decision(0, free <= 2048, "显存紧张，优先其他程序")
@@ -161,6 +174,7 @@ class Policy:
             return Decision(1)
         # Reserve room for the first worker to reach its peak again.
         budget = free - reserve - max(primary - own, 0)
-        if dual_verified and max_workers == 2 and active + backlog >= 4 and budget >= secondary_peak_mib:
+        minimum = 2 if strategy == "fast" else 4
+        if dual_verified and max_workers == 2 and active + backlog >= minimum and budget >= secondary_peak_mib:
             return Decision(2)
         return Decision(1, shared=shared_verified and active + backlog >= 2 and budget >= 2048)

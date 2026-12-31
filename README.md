@@ -85,7 +85,15 @@ Each source gets a linked Markdown attachment. Standalone sources use related it
 
 **Keep the outputs directory.** Linked file contents do not sync through Zotero. Export before moving the service folder. Uploading Markdown alone does not transfer the local images directory. Choose PDF for the original figures and page layout. Review important equations against the original document.
 
+## Task Center and recovery
+
+With the 1.12.0 service, open **Tools → MinerU Task Center**. Scan the selected items for missing Markdown. Review active tasks and the latest 200 results, prioritize or cancel work, retry failures and reprocess a document. The service backs up the previous output before replacing it. If a retry finishes without a Zotero link, run the original parse command again to attach the cached result.
+
+Keep the private `.outputs-jobs.sqlite3` database beside `outputs`. It stores source paths, hashes and job state. Unfinished Agentero uploads may need temporary snapshots in `outputs/.queued`. After an interruption the service checks source hashes before resuming local work. Cloud recovery only polls a recorded job. Check the provider if its status is unknown. Never delete the journal to force another upload.
+
 ## GPU management and CLI
+
+Choose Balanced, Fast, Low usage or Simulation first in Task Center or the desktop scheduler. Fast still requires measured headroom. Low usage limits concurrency and unloads early. Simulation first increases the reserve and unloads idle workers immediately. Use **Release GPU** for explicit control. Optional calibration in Task Center uses generated documents only. Start with no active jobs or loaded models and at least 16 GiB free. It saves a machine-specific report and enables only modes that pass the speed, memory and output checks. Recalibrate after a hardware, driver or runtime change.
 
 Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check. The server loads weights on demand and unloads idle workers after five minutes by default. The optional second instance expires after 30 seconds. New deployments start conservatively. Use `benchmark_gpu.py` to compare serial, shared-model and dual-process execution. Review the measured report before saving it as `.local/gpu-profile.json` and restarting an idle server. Automatic concurrency requires matching hardware and runtime fingerprints, consistent results, and measured gains.
 
@@ -96,7 +104,7 @@ Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check.
 .\.venv\Scripts\python.exe client.py --resume
 ```
 
-Release pauses the local queue and waits for the GPU workers to exit. Interrupted documents restart from their snapshots on resume. For a large simulation, confirm sufficient free memory before starting. There is a delay between a change in VRAM use and automatic release. Use `stop.cmd` to shut down an idle service. The queue does not survive service shutdown.
+Release pauses the local queue and waits for the GPU workers to exit. Interrupted documents restart from their snapshots on resume. For a large simulation, confirm sufficient free memory before starting. There is a delay between a change in VRAM use and automatic release. Use `stop.cmd` to shut down an idle service.
 
 ## Privacy and testing
 

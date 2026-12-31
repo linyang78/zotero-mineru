@@ -39,6 +39,12 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 
 **不要直接清理 outputs。** Zotero 保存的是本地链接附件，文件内容不会随 Zotero 同步。移动本项目或在其他电脑使用前，先导出 Markdown 和图片。已识别的同一附件如果手工替换了 PDF 内容，需要移除旧 Markdown 链接后再识别。详情见 [插件说明](zotero/README.md)。
 
+### 任务中心与 GPU 策略
+
+服务和插件升到 1.12.0 后，打开 **工具 → MinerU 任务中心**。可扫描选中条目下未关联 Markdown 的文件，查看活动任务和最近 200 条结果，置顶、取消、重试、重新识别。重识别先备份旧目录。若重试后原条目没有附件，再执行原识别命令即可关联缓存。
+
+支持智能均衡、极速识别、低占用和仿真优先。极速仍受实测与显存余量约束。低占用使用单路并缩短空闲时间。仿真优先增加显存预留并尽快卸载空闲模型。可在任务中心自愿校准，先等任务结束并释放显存，至少留出 16 GiB。只用合成样本，按速度、显存与输出一致性启用通过的并发方式。更换显卡、驱动或运行环境后请重新校准。
+
 ### 官方云端
 
 1. 在 [MinerU 官网](https://mineru.net/apiManage/docs) 的 API 管理页面申请精准解析 Token。在 Zotero 的 **编辑 → 设置 → MinerU → MinerU 官方云端** 输入，或在 [desktop.cmd](desktop.cmd) 点 **云端 Token**。密钥由当前 Windows 账户使用 DPAPI 加密保存在用户主目录 `.mineru-local/cloud.dpapi`。保存后无需重启。不要把密钥发到聊天中或放进 Git。
@@ -135,7 +141,9 @@ Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确�
 
 ## 存储和检查
 
-本机路径接口接受不超过 512 MiB 的绝对路径 PDF 或 CAJ，云端另有上述限制。GPU 队列根据实测和资源选择并发度。结果按档位、类型和内容摘要存入 `outputs/`。每份含 paper.md 和相应图片。本地版面为 middle_json.json、structured_content.json，官方结果保留所返回的 layout.json 和 content_list.json。缓存命中时无需创建新的识别快照。首次识别大于 8 MiB 的文档会再读一遍，写入快照时核对内容。服务重启后，未完成的任务需要重新提交，成功结果保留。
+本机路径接口接受不超过 512 MiB 的绝对路径 PDF 或 CAJ，云端另有上述限制。GPU 队列根据实测和资源选择并发度。结果按档位、类型和内容摘要存入 `outputs/`。每份含 paper.md 和相应图片。本地版面为 middle_json.json、structured_content.json，官方结果保留所返回的 layout.json 和 content_list.json。缓存命中时无需创建新的识别快照。首次识别大于 8 MiB 的文档会再读一遍，写入快照时核对内容。
+
+请保留输出目录旁的私有数据库 `.outputs-jobs.sqlite3`，其中含源文件路径、摘要和任务状态。未完成的 Agentero 请求可能在 `outputs/.queued` 中保留输入副本。服务重启后核对源文件摘要再恢复本地任务。云端只按已记录的编号查询，状态不明时请先到官网核对，勿删除记录强行重传。
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests

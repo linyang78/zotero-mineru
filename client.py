@@ -104,6 +104,8 @@ def duration(seconds):
 
 def release_note(state):
     memory = state.get("memory")
+    if state.get("calibration") == "running":
+        return None
     if state.get("paused") is not True or state.get("workers") != [] or not isinstance(memory, dict):
         return None
     owned = memory.get("worker_mib", -1)

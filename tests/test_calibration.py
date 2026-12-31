@@ -2,7 +2,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from benchmark_gpu import verified_profile
 from gpu_worker import read_profile, recipe
 
 
@@ -43,3 +46,12 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(self.profile(), {})
         self.path.write_text("{")
         self.assertEqual(read_profile(self.path, "test"), {})
+
+    def test_driver_runtime_fingerprint_is_required(self):
+        monitor = SimpleNamespace(name="test")
+        with patch("benchmark_gpu.fingerprint", return_value="current"):
+            for value, expected in (("stale", {}), ("current", {"shared": True})):
+                self.data["fingerprint"] = value
+                self.path.write_text(json.dumps(self.data))
+                self.assertEqual(verified_profile(self.path, monitor), expected)
+        self.assertEqual(verified_profile(self.path, monitor), {})

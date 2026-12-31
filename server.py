@@ -35,12 +35,20 @@ class Input(BaseModel):
 
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["pause", "resume", "release", "configure"]
+    action: Literal["pause", "resume", "release", "configure", "calibrate", "cancel_calibration"]
+    strategy: Literal["balanced", "fast", "low", "simulation"] | None = None
     idle_seconds: int | None = None
     secondary_idle_seconds: int | None = None
     max_workers: int | None = None
     reserve_mib: int | None = None
     service_idle_seconds: int | None = None
+
+
+class Retry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirm_cloud: bool = False
+    poll_only: bool = False
+    path: str | None = None
 
 
 class Heartbeat(BaseModel):
@@ -63,13 +71,16 @@ def create_app(jobs, token, gpu, *, install_id=None):
         jobs.stopping = True
         app.state.server.should_exit = True
 
+    def calibrating():
+        return jobs.scheduler.calibration == "running"
+
     async def check_idle():
         nonlocal last_active
         while True:
             await asyncio.sleep(IDLE_CHECK_SECONDS)
             with jobs.lock:
                 limit = jobs.scheduler.settings.get("service_idle_seconds", 0)
-                if not limit or count_clients() or any(counts().values()):
+                if not limit or count_clients() or calibrating() or any(counts().values()):
                     last_active = monotonic()
                 elif not jobs.stopping and monotonic() - last_active >= limit:
                     request_exit()
@@ -103,6 +114,8 @@ def create_app(jobs, token, gpu, *, install_id=None):
         with jobs.lock:
             if jobs.stopping:
                 raise HTTPException(503, "服务正在停止，暂不接受新任务。")
+            if calibrating():
+                raise HTTPException(409, "请等待 GPU 校准结束。")
             jobs.preparing += 1
         try:
             yield
@@ -130,7 +143,7 @@ def create_app(jobs, token, gpu, *, install_id=None):
                     "cloud": {"configured": cloud.configured(), "model": "vlm", "token_setup": True,
                               "queued": remote["queued"], "running": remote["running"]},
                     "build": BUILD, "started_at": started, "queue": queue,
-                    "idle": not jobs.stopping and not any(queue.values()),
+                    "idle": not jobs.stopping and not calibrating() and not any(queue.values()),
                     "scheduler": jobs.scheduler.status()}
 
     @app.post("/heartbeat", dependencies=[Depends(auth)])
@@ -180,6 +193,11 @@ def create_app(jobs, token, gpu, *, install_id=None):
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    @app.get("/jobs", dependencies=[Depends(auth)])
+    def history(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"jobs": jobs.history()}
+
     @app.get("/jobs/{job_id}", dependencies=[Depends(auth)])
     def lookup(job_id: str):
         try:
@@ -196,12 +214,33 @@ def create_app(jobs, token, gpu, *, install_id=None):
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    @app.post("/jobs/{job_id}/promote", dependencies=[Depends(auth)])
+    def promote(job_id: str):
+        try:
+            return jobs.promote(job_id)
+        except KeyError as exc:
+            raise HTTPException(404, "任务不存在。") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/jobs/{job_id}/{action}", dependencies=[Depends(auth), Depends(submission)])
+    def retry(job_id: str, action: Literal["retry", "reprocess"], options: Retry):
+        try:
+            return jobs.retry(job_id, force=action == "reprocess", poll_only=options.poll_only,
+                              approved_path=options.path if options.confirm_cloud else None)
+        except KeyError as exc:
+            raise HTTPException(404, "任务不存在。") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(400, "无法读取或保存任务文件。") from exc
+
     @app.post("/stop", dependencies=[Depends(auth)])
     def stop(request: Request):
         with jobs.lock:
             if request.query_params.get("install_id", install_id) != install_id:
                 raise HTTPException(409, "服务安装标识不匹配。")
-            if count_clients() or any(counts().values()):
+            if count_clients() or calibrating() or any(counts().values()):
                 raise HTTPException(409, "仍有活动客户端或任务，完成后再停止服务。")
             request_exit()
         return {"status": "stopping"}

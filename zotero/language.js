@@ -28,6 +28,22 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '正在校准': 'Calibrating',
+  '正在校准 GPU': 'Calibrating the GPU',
+  '正在校准 GPU，请完成或取消校准后再操作。': 'Finish or cancel calibration first.',
+  '请等待 GPU 校准结束。': 'Wait for GPU calibration to finish.',
+  '请先完成任务并释放 GPU。': 'Finish pending work and release the GPU first.',
+  '空闲显存不足，暂时无法校准。': 'Insufficient free VRAM for calibration.',
+  '只能置顶等待中的任务。': 'Only queued tasks can be prioritized.',
+  '只能取消未完成的本地任务。': 'Only unfinished local tasks can be canceled.',
+  '已取消本地识别。': 'Local processing canceled.',
+  '云端任务状态不明，已阻止重复上传，请在官网核对。': 'Cloud status unknown. Check the provider before resubmitting. Duplicate upload blocked.',
+  '源文件已变化，请核对后作为新文件提交。': 'Source changed. Review and submit it as a new file.',
+  '原文件不可用，请检查源文件。': 'Source file unavailable.',
+  '无法确认上次上传是否完成，请在官网核对。': 'Upload unconfirmed. Check your MinerU account.',
+  '此任务无法重试或重新识别。': 'This job cannot be retried or reprocessed.',
+  '无法保存任务记录，请检查本机磁盘。': 'Cannot save job history. Check the disk.',
+  '请重新核对云端任务和源文件。': 'Review the cloud job and source file again.',
   '轻量云端': 'Cloud only',
   '查询云端进度': 'Checking cloud progress',
   '轻量版不支持 GPU 调度。': 'GPU controls require the local edition.',

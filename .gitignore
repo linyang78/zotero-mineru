@@ -3,6 +3,7 @@
 .local/
 models/
 outputs/
+.outputs-jobs.sqlite3*
 dist/
 __pycache__/
 *.py[cod]

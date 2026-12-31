@@ -29,6 +29,23 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(decision.limit, 1)
             self.assertFalse(decision.shared)
 
+    def test_fast_never_bypasses_warmup_calibration_or_memory_checks(self):
+        self.assertEqual(self.decide(0, strategy="fast", backlog=1).limit, 1)
+        self.assertEqual(self.decide(3, strategy="fast", backlog=1).limit, 2)
+        self.assertEqual(self.decide(4, strategy="fast", backlog=1, dual_verified=False).limit, 1)
+        self.assertEqual(self.decide(5, memory(16500), strategy="fast", backlog=1).limit, 1)
+
+    def test_low_and_simulation_always_use_one_lane(self):
+        self.decide(0)
+        for strategy in ("low", "simulation"):
+            decision = self.decide(3, strategy=strategy)
+            self.assertEqual(decision.limit, 1)
+            self.assertFalse(decision.shared)
+        decision = self.decide(4, memory(17476), strategy="simulation")
+        self.assertEqual(decision.limit, 0)
+        self.assertTrue(decision.emergency)
+        self.assertEqual(self.decide(36, memory(18000, 0), workers=0, strategy="simulation").limit, 0)
+
     def test_expand_only_after_stable_and_allow_four_active_plus_pending(self):
         self.assertEqual(self.decide(0).limit, 1)
         self.assertEqual(self.decide(2, backlog=2).limit, 1)

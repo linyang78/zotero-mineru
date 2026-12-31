@@ -13,7 +13,7 @@ REPO = "https://github.com/linyang78/zotero-mineru"
 WINDOWS = XPI.with_name("zotero-mineru-windows.zip")
 COMPONENT_FILES = (
     "components.ps1", "gpu.lock", "cloud.lock", "notebook.lock", "models.sha256", "requirements.txt",
-    "setup.ps1", "install-caj.ps1", "download.py", "zotero/manifest.json",
+    "setup.ps1", "install-caj.ps1", "download.py", "zotero/manifest.json", "zotero/qa_documents.py", "job_store.py",
     "agentero/bridge.py", "agentero/configure.py", "server.py", "service_update.py", "engine.py", "cloud.py",
     "scheduler.py", "gpu_policy.py", "gpu_worker.py", "doc_cost.py", "benchmark_gpu.py",
     "caj.py", "client.py", "desktop.py", "desktop_locale.py", "status.py",
@@ -52,7 +52,7 @@ def build(target=XPI, *, release=False):
     with ZipFile(target, "w") as archive:
         for name in ("manifest.json", "preferences.xhtml"):
             write(archive, name, (HERE / name).read_text(encoding="utf-8"))
-        scripts = ("language.js", "bootstrap.js", "notebook.js", "settings.js", "components.js", "installer.js")
+        scripts = ("language.js", "bootstrap.js", "notebook.js", "settings.js", "components.js", "installer.js", "tasks.js")
         write(archive, "bootstrap.js", installer + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 

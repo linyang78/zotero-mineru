@@ -134,6 +134,9 @@ class SchedulerPanel:
         version = state.get("server_version") or info.get("server_version")
         prefix = f'v{version}   ·   ' if version else ''
         self.title.config(text=prefix + f'{t.message(state["mode"])}   ·   {info["gpu"]}')
+        if state.get("calibration") == "running":
+            self.pause.state(["disabled"])
+            self.settings.state(["disabled"])
         memory = state["memory"]
         total, free, owned = memory["total_mib"], memory["free_mib"], memory["worker_mib"]
         if total and free is not None:
@@ -155,6 +158,8 @@ class SchedulerPanel:
         if "dual" in modes:
             verified.append("双实例")
         summary = [t("已验证模式 ", "Verified modes · ") + t("、", ", ").join(map(t.message, verified))]
+        if state.get("calibration") == "running":
+            summary.insert(0, t("正在校准 GPU，结束后请核对可用显存。", "GPU calibration in progress. Check free VRAM when it finishes."))
         if "completed" in state and "failed" in state:
             summary.append(t("本地累计完成 {}  失败 {}", "Local · {} completed, {} failed").format(
                 state["completed"], state["failed"]))
@@ -203,6 +208,17 @@ class SchedulerPanel:
             ttk.Label(box, text=limits).grid(row=index, column=2, sticky="w")
             fields[name] = field, label, low, high
 
+        strategies = ("balanced", "fast", "low", "simulation")
+        row = len(fields)
+        if self.state.get("strategy") in strategies:
+            ttk.Label(box, text=t("资源策略", "Resource strategy")).grid(row=row, column=0, sticky="w")
+            strategy = ttk.Combobox(box, state="readonly", width=19,
+                values=t(("智能均衡", "极速识别", "低占用", "仿真优先"),
+                         ("Balanced", "Fast", "Low usage", "Simulation first")))
+            strategy.current(strategies.index(self.state["strategy"]))
+            strategy.grid(row=row, column=1, columnspan=2)
+            row += 1
+
         def save():
             options = {}
             for name, (field, label, low, high) in fields.items():
@@ -218,15 +234,17 @@ class SchedulerPanel:
                     messagebox.showerror(t("参数无效", "Invalid setting"),
                         t("请选择 0 或至少 300 秒。", "Choose 0 or at least 300 seconds."), parent=win)
                     return
+            if row > len(fields):
+                options["strategy"] = strategies[strategy.current()]
             win.destroy()
             self.fetch("configure", **options)
 
         note = t("第二实例空闲 {} 秒后卸载。实际并发受显存和实测结果限制。",
                  "The second worker unloads after {} idle seconds. Available VRAM and benchmarks limit concurrency.")
         ttk.Label(box, text=note.format(self.state["secondary_idle_seconds"]),
-                  foreground="#536881", wraplength=440).grid(row=len(fields), column=0, columnspan=3, pady=12)
-        ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=len(fields)+1, column=1)
-        ttk.Button(box, text=t("应用", "Apply"), command=save, style="Run.TButton").grid(row=len(fields)+1, column=2)
+                  foreground="#536881", wraplength=440).grid(row=row, column=0, columnspan=3, pady=12)
+        ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=row+1, column=1)
+        ttk.Button(box, text=t("应用", "Apply"), command=save, style="Run.TButton").grid(row=row+1, column=2)
         win.bind("<Escape>", lambda _: win.destroy())
         win.grab_set()
 

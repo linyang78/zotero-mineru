@@ -124,6 +124,7 @@ class SchedulerControlsTest(unittest.TestCase):
         self.control.return_value = self.data
         self.panel = SchedulerPanel(self.root, self.root)
         self.wait_for_response()
+        self.addCleanup(lambda: self.root.after_cancel(self.panel.timer) if self.panel.timer else None)
 
     def wait_for_response(self):
         def poll():
@@ -205,6 +206,7 @@ class SchedulerControlsTest(unittest.TestCase):
     def test_idle_exit_and_heartbeat(self):
         self.data["api_version"] = 1
         self.data["scheduler"]["service_idle_seconds"] = 0
+        self.data["scheduler"]["strategy"] = "balanced"
         with patch("desktop.heartbeat") as renew:
             for _ in range(2):
                 self.panel.fetch()
@@ -215,6 +217,7 @@ class SchedulerControlsTest(unittest.TestCase):
             win.withdraw()
             box, = win.winfo_children()
             field = [c for c in box.winfo_children() if isinstance(c, ttk.Spinbox)][-1]
+            next(c for c in box.winfo_children() if isinstance(c, ttk.Combobox)).current(3)
             save = next(c for c in box.winfo_children() if isinstance(c, ttk.Button) and c["text"] == "应用")
             field.set("299")
             save.invoke()
@@ -223,6 +226,7 @@ class SchedulerControlsTest(unittest.TestCase):
             save.invoke()
             self.wait_for_response()
             self.assertEqual(self.control.call_args.kwargs["service_idle_seconds"], 600)
+            self.assertEqual(self.control.call_args.kwargs["strategy"], "simulation")
 
     def test_switch_scheduler_and_messages(self):
         self.panel.language.code = "en"

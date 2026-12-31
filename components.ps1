@@ -214,7 +214,7 @@ try {
                 $_.Extension -in @('.py','.cmd','.ps1','.lock') -or $_.Name -in @('requirements.txt','models.sha256')
             } | Copy-Item -Destination $folder
             [IO.Directory]::CreateDirectory("$folder\zotero") | Out-Null
-            Copy-Item -LiteralPath "$PSScriptRoot\zotero\manifest.json" -Destination "$folder\zotero"
+            Copy-Item -LiteralPath "$PSScriptRoot\zotero\manifest.json","$PSScriptRoot\zotero\qa_documents.py" -Destination "$folder\zotero"
             [IO.Directory]::CreateDirectory("$folder\agentero") | Out-Null
             Copy-Item -LiteralPath "$PSScriptRoot\agentero\bridge.py","$PSScriptRoot\agentero\configure.py" -Destination "$folder\agentero"
             $target = [IO.Directory]::CreateDirectory("$base\outputs")

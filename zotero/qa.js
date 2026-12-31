@@ -26,6 +26,7 @@ Zotero.uiReadyPromise.then(async () => {
     if (mode === 'offline') {
       await qaFiles(window, root, check);
       await qaNotebook(window, root, check);
+      await qaTasks(window, root, check);
     }
   }
   catch (e) {

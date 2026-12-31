@@ -154,27 +154,34 @@ def _unpack(stream, dest):
         raise CloudError("云端返回空白 Markdown。")
 
 
-def recognize_cloud(pdf, pages, dest, progress):
-    if not 0 < pages <= 200 or not 0 < pdf.stat().st_size <= MAX_PDF:
+def recognize_cloud(pdf, pages, dest, progress, *, receipt=None, checkpoint=None):
+    if not 0 < pages <= 200 or (receipt is None and not 0 < pdf.stat().st_size <= MAX_PDF):
         raise CloudError("官方云端限 200 页、200 MB，请改用本地识别或拆分 PDF。")
     token = get_token()
-    data_id = uuid.uuid4().hex
-    payload = {"files":[{"name":"paper.pdf", "data_id":data_id}],
-               "model_version":"vlm", "enable_formula":True, "enable_table":True}
     try:
         with httpx.Client(trust_env=False, follow_redirects=False, timeout=90) as client:
-            progress("申请官方上传地址")
-            data = _api(client, token, "/file-urls/batch", payload)
-            batch = data.get("batch_id")
-            urls = data.get("file_urls")
-            if (not isinstance(batch, str) or not re.fullmatch(r"[0-9a-zA-Z_-]{1,128}", batch)
-                    or not isinstance(urls, list) or len(urls) != 1):
-                raise CloudError("官方 API 返回的批次或上传链接无效。")
-            url = _storage_url(urls[0])
-            progress("上传 PDF 至 MinerU 官方云端")
-            with pdf.open("rb") as source:
-                if not client.put(url, content=source).is_success:
-                    raise CloudError("云端 PDF 上传失败，请检查网络。")
+            if receipt is None:
+                data_id = uuid.uuid4().hex
+                payload = {"files":[{"name":"paper.pdf", "data_id":data_id}],
+                           "model_version":"vlm", "enable_formula":True, "enable_table":True}
+                progress("申请官方上传地址")
+                data = _api(client, token, "/file-urls/batch", payload)
+                batch = data.get("batch_id")
+                urls = data.get("file_urls")
+                if (not isinstance(batch, str) or not re.fullmatch(r"[0-9a-zA-Z_-]{1,128}", batch)
+                        or not isinstance(urls, list) or len(urls) != 1):
+                    raise CloudError("官方 API 返回的批次或上传链接无效。")
+                url = _storage_url(urls[0])
+                if checkpoint:
+                    checkpoint({"batch_id":batch, "data_id":data_id})
+                progress("上传 PDF 至 MinerU 官方云端")
+                with pdf.open("rb") as source:
+                    if not client.put(url, content=source).is_success:
+                        raise CloudError("云端 PDF 上传失败，请检查网络。")
+            else:
+                batch, data_id = receipt["batch_id"], receipt["data_id"]
+                if not re.fullmatch(r"[0-9a-zA-Z_-]{1,128}", batch) or not re.fullmatch(r"[a-f0-9]{32}", data_id):
+                    raise CloudError("无法验证云端任务编号，请在官网核对。")
             deadline = time.monotonic() + 1200
             while time.monotonic() < deadline:
                 progress("查询云端进度")
@@ -186,6 +193,8 @@ def recognize_cloud(pdf, pages, dest, progress):
                 if not isinstance(item, dict) or item.get("data_id", data_id) != data_id:
                     raise CloudError("云端结果与提交的文档不匹配。")
                 state = item.get("state", "pending" if not results else None)
+                if receipt is not None and state == "waiting-file":
+                    raise CloudError("无法确认上次上传是否完成，请在官网核对。")
                 if state == "done":
                     if item.get("data_id") != data_id:
                         raise CloudError("官方结果缺少对应文档编号。")

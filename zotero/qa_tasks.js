@@ -1,0 +1,122 @@
+// Disposable Zotero profile, synthetic attachments, and an in-memory service.
+async function qaTasks(window, root, check) {
+  const pane = window.ZoteroPane;
+  const saved = { taskRequest, run, busy, confirm: window.confirm, selection: pane.getSelectedItems };
+  const get = name => window.document.getElementById('mt-' + name);
+  const button = (id, action) => get('jobs').querySelector('[data-job="' + id + '"][data-action="' + action + '"]');
+  const s = {
+    server_version: '1.12.0', mode: '单实例', strategy: 'balanced', remaining_seconds: 32, calibration: 'idle',
+    memory: { total_mib: 32000, free_mib: 25000, worker_mib: 2222 }, verified_modes: ['shared']
+  };
+  const health = { engine: 'lmdeploy', scheduler: s };
+  const path = PathUtils.join(root, '待处理 1.pdf');
+  const jobs = [
+    { id:'a', path, provider:'local', status:'queued', position:3, estimate_seconds:7, pages:4 },
+    { id:'b', path, provider:'local', status:'done', seconds:2, pages:4, speed:2, can_force:true },
+    { id:'c', path, provider:'cloud', status:'error', error:'<b>failed</b>', can_retry:true },
+    { id:'d', path, provider:'cloud', status:'error', review_required:true, can_retry:true },
+    { id:'e', path, provider:'cloud', status:'error', poll_only:true, can_retry:true },
+    { id:'f', path, provider:'local', status:'error', can_retry:true }
+  ];
+  const posts = [], batches = [];
+  let agree = false, prompt, error = false;
+  const wait = async test => {
+    for (let n=0; n<150; n++) {
+      if (test()) return;
+      await Zotero.Promise.delay(20);
+    }
+    throw new Error('Task Center timeout');
+  };
+  const idle = () => wait(() => taskDialog?.getAttribute('aria-busy') === 'false');
+  const click = async node => { node.click(); await idle(); };
+  const close = async () => {
+    taskDialog?.close();
+    await wait(() => !taskDialog);
+  };
+  try {
+    busy = true;
+    window.confirm = text => { prompt = text; return agree; };
+    run = async (_, files, action) => { batches.push({ files, action }); };
+    taskRequest = async (route, body) => {
+      if (error) throw new Error('synthetic outage');
+      if (!body) {
+        if (route === '/jobs') return { jobs };
+        if (route === '/health') return health;
+        throw new Error('Unexpected task endpoint');
+      }
+      posts.push({ route, ...body });
+      if (body.action === 'configure') s.strategy = body.strategy;
+      if (['pause','release','resume'].includes(body.action)) s.paused = body.action !== 'resume';
+      if (body.action === 'calibrate') s.calibration = 'running';
+      if (body.action === 'cancel_calibration') s.calibration = 'cancelled';
+    };
+    const dialog = showTaskCenter(window);
+    await idle();
+    check(dialog === showTaskCenter(window) && dialog.open && get('jobs').children.length === 6
+      && get('stats').textContent.includes('25000') && get('stats').textContent.includes('32 秒')
+      && get('jobs').textContent.includes('#3') && get('jobs').textContent.includes('2.00 页/秒'),
+      'T01', '批处理中可查看任务、页数、速度、排队和显存，同一窗口只创建一次');
+    check(!get('jobs').querySelector('b') && get('jobs').textContent.includes('<b>failed</b>')
+      && !button('d','retry') && get('jobs').textContent.includes('核对'), 'T02', '纯文本显示失败原因，云端未知结果不允许重传');
+    await click(button('a','promote'));
+    await click(button('a','cancel'));
+    await click(button('f','retry'));
+    check(posts.map(p => p.route).join() === '/jobs/a/promote,/jobs/a/cancel,/jobs/f/retry', 'T03', '置顶、取消、失败重试准确对应任务');
+    await click(button('b','reprocess'));
+    await click(button('c','retry'));
+    check(posts.length === 3 && prompt.includes(path) && prompt.includes('额度'), 'T04', '拒绝覆盖或云端重试后不提交');
+    agree = true;
+    await click(button('b','reprocess'));
+    await click(button('c','retry'));
+    check(posts.at(-2).route === '/jobs/b/reprocess' && posts.at(-1).route === '/jobs/c/retry'
+      && posts.at(-1).confirm_cloud && posts.at(-1).path === path && posts.at(-1).poll_only === false, 'T05', '重新识别需确认，云端操作绑定具体路径');
+    await click(button('e','retry'));
+    check(prompt.includes('不重新上传') && posts.at(-1).route === '/jobs/e/retry' && posts.at(-1).poll_only === true,
+      'T06', '有云端回执时明确提示并只授权查询');
+    for (const id of ['pause','resume','release','resume']) await click(get(id));
+    get('strategy').value = 'simulation';
+    get('strategy').dispatchEvent(new window.Event('change'));
+    await idle();
+    check(posts.slice(-5).map(p => p.action).join() === 'pause,resume,release,resume,configure'
+      && s.strategy === 'simulation', 'T07', '本地队列控制、释放与策略切换');
+    agree = false;
+    await click(get('calibrate'));
+    check(prompt.includes('合成 PDF') && s.calibration === 'idle', 'T08', '未确认时不校准');
+    agree = true;
+    await click(get('calibrate'));
+    await click(get('cancel_calibration'));
+    check(s.calibration === 'cancelled' && get('calibration').textContent.includes('shared'), 'T09', '校准可取消，显示验证通过的并发模式');
+    busy = false;
+    await IOUtils.writeUTF8(path, '%PDF-1.4 synthetic');
+    const file = await Zotero.Attachments.linkFromFile({ file:path, contentType:'application/pdf' });
+    pane.getSelectedItems = () => [file, file];
+    get('scan').click();
+    await wait(() => !get('scan').disabled);
+    check(get('files').children.length === 1 && batches.length === 0, 'T10', '按所选附件扫描去重，不自动提交');
+    await click(get('local'));
+    check(batches.length === 1 && batches[0].action === 'recognize' && batches[0].files[0].id === file.id,
+      'T11', '仅把勾选的本机文件交给已有本地识别流程');
+    health.engine = 'cloud';
+    await click(get('refresh'));
+    check(get('gpu').hidden && get('local').disabled && !get('cloud').disabled, 'T12', '轻量版不显示 GPU 控制，不自动切换上传');
+    const count = posts.length;
+    error = true;
+    await click(get('refresh'));
+    check(get('status').dataset.error === 'true' && posts.length === count && !get('jobs').childElementCount,
+      'T13', '断线禁用旧操作，不自动重试');
+    error = false;
+    await close();
+    Zotero.Prefs.set('mineruLocal.language', 'en');
+    showTaskCenter(window);
+    await idle();
+    check(get('title').textContent === 'MinerU Task Center' && get('jobs').textContent.includes('Check cloud job')
+      && get('close').textContent === 'Close', 'T14', '任务历史与操作支持英文');
+  }
+  finally {
+    ({ taskRequest, run, busy } = saved);
+    pane.getSelectedItems = saved.selection;
+    window.confirm = saved.confirm;
+    Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
+    await close();
+  }
+}

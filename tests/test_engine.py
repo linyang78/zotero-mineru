@@ -44,6 +44,33 @@ class TestJobs(unittest.TestCase):
         client.headers["Authorization"] = "Bearer test"
         return client
 
+    def test_task_center_actions_and_guards(self):
+        api = self.service()
+        api.headers.clear()
+        self.assertEqual(api.get("/jobs").status_code, 401)
+        api.headers["Authorization"] = "Bearer test"
+        self.jobs.scheduler.control("pause", {})
+        key = self.jobs.submit(self.pdf)["id"]
+        route = "/jobs/" + key
+        jobs = api.get("/jobs")
+        self.assertEqual(jobs.headers["Cache-Control"], "no-store")
+        self.assertEqual(jobs.json()["jobs"][0]["path"], str(self.pdf))
+        self.assertTrue(api.post(route + "/promote").json()["pinned"])
+        self.assertEqual(api.post(route + "/cancel").status_code, 200)
+        self.assertEqual(api.post(route + "/retry", json={}).status_code, 200)
+        self.assertEqual(api.post("/control", json={"action":"resume"}).status_code, 200)
+        self.assertTrue(self.jobs.wait(5))
+        self.assertEqual(api.post(route + "/reprocess", json={}).status_code, 200)
+        self.assertTrue(self.jobs.wait(5))
+        self.assertEqual(self.parse.call_count, 2)
+        self.jobs.jobs[key]["provider"] = "cloud"
+        self.assertEqual(api.post(route + "/reprocess", json={"path":str(self.pdf)}).status_code, 409)
+        self.assertEqual(api.post(route + "/reprocess", json={"confirm_cloud":True, "path":"wrong"}).status_code, 409)
+        with patch.object(self.jobs.scheduler, "calibration", "running"):
+            self.assertFalse(api.get("/health").json()["idle"])
+            self.assertEqual(api.post("/stop").status_code, 409)
+            self.assertEqual(api.post("/jobs", json={"path":str(self.pdf)}).status_code, 409)
+
     def test_queue_progress_retry_and_privacy(self):
         client = self.service()
         with self.assertLogs(level="ERROR"):

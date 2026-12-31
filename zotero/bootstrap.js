@@ -37,6 +37,10 @@ async function startup({ id }) {
       onCommand() { return Zotero.Utilities.Internal.openPreferences(PANE); }
     }, {
       menuType: 'menuitem',
+      onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 任务中心…', 'MinerU Task Center…')); },
+      onCommand(event) { return showTaskCenter(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
       onShowing(_, { menuElem, setEnabled }) {
         menuElem.setAttribute('label', tr('停止 MinerU 云端批次…', 'Stop MinerU Cloud Batch…'));
         setEnabled(!!cloudBatch && !cloudBatch.stop);
@@ -51,6 +55,7 @@ async function startup({ id }) {
 
 function shutdown() {
   endBatchLease();
+  taskDialog?.close();
   notebookDialog?.close();
   if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
   delete Zotero.MinerULocal;
@@ -186,8 +191,23 @@ async function credentials(batch = {}) {
   const home = Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
   const token = await IOUtils.readUTF8(PathUtils.join(home, '.mineru-local', 'token')).catch(() => '');
   if (!token.trim()) throw new ServiceError(tr('未找到本地令牌，请先运行 start.cmd。', 'Local token missing. Run start.cmd first.'));
-  if (busy && info.api_version === 1 && !batchLease) await beginBatchLease(token.trim());
+  if (busy && !batch.monitor && info.api_version === 1 && !batchLease) await beginBatchLease(token.trim());
   return token.trim();
+}
+
+async function taskRequest(route, body) {
+  if (route === '/health' && !body) return validateService(await request(route));
+  const token = await credentials({monitor: true});
+  const xhr = await Zotero.HTTP.request(body ? 'POST' : 'GET', SERVICE + route, {
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body), logBodyLength: 0, responseType: 'json', successCodes: false,
+    anon: true, dontCache: true, followRedirects: false, timeout: 60000, errorDelayMax: 0
+  }).catch(() => null);
+  if (xhr?.status === 404) throw new ServiceError(tr('请检查任务是否存在，任务中心需要服务 1.12.0 或更高版本。',
+    'Check that the job exists. Task Center requires service 1.12.0 or later.'));
+  if (xhr?.status !== 200 || !xhr.response) throw new ServiceError(
+    serviceText(xhr?.response?.detail) || tr('未确认操作结果，请刷新任务列表。', 'Result unconfirmed. Refresh the job list.'));
+  return xhr.response;
 }
 
 async function fileVersion(path) {

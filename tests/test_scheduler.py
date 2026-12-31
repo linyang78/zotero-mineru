@@ -357,6 +357,72 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(self.jobs.submit(self.root / "warm.pdf")["cached"])
         self.assertTrue(self.starts.empty())
 
+    def test_pin_cancel_and_discard_after_emergency(self):
+        self.s.control("pause", {})
+        direct = self.submit("direct", "interactive")
+        pinned = self.submit("heavy-pin", "batch")
+        self.s.cpu.submit(lambda: None).result(5)
+        self.assertEqual(self.jobs.promote(pinned)["position"], 1)
+        self.assertTrue(self.jobs.cancel(direct)["cancelled"])
+        self.s.control("resume", {})
+        task = self.take(pinned)
+        self.assertTrue(self.jobs.cancel(pinned)["cancel_requested"])
+        self.advance(external=20000)
+        self.assertTrue(task.worker.closed.wait(5))
+        self.assertTrue(self.jobs.wait(5))
+        self.assertTrue(self.jobs.lookup(pinned)["cancelled"])
+        self.assertFalse((self.jobs.output / pinned).exists())
+        self.assertNotIn(pinned, self.s.pending)
+
+    def test_low_idle_limit_and_simulation_release(self):
+        self.s.control("configure", {"strategy": "low"})
+        first = self.warm()
+        self.advance(26)
+        self.assertTrue(first.closed.wait(5))
+        self.s.control("configure", {"strategy": "simulation"})
+        next_task = self.take(self.submit("simulation"))
+        self.complete(next_task)
+        self.assertTrue(next_task.worker.closed.wait(5))
+        self.assertFalse(next_task.worker.forced)
+
+    def test_calibration_excludes_submissions_and_stop_then_cancels(self):
+        client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
+        client.headers["Authorization"] = "Bearer test"
+        entered = threading.Event()
+
+        def benchmark(work, reserve, cancel):
+            entered.set()
+            cancel.wait(5)
+            raise InterruptedError()
+
+        with patch("benchmark_gpu.benchmark", benchmark):
+            self.assertEqual(client.post("/control", json={"action": "calibrate"}).status_code, 200)
+            self.assertTrue(entered.wait(5))
+            self.assertFalse(client.get("/health").json()["idle"])
+            self.assertEqual(client.post("/stop").status_code, 409)
+            self.assertEqual(client.post("/jobs", json={"path": "fake.pdf"}).status_code, 409)
+            self.assertEqual(client.post("/control", json={"action": "cancel_calibration"}).status_code, 200)
+            self.s.cpu.submit(lambda: None).result(5)
+            self.assertEqual(self.s.calibration, "cancelled")
+        self.assertFalse(self.config.with_name("gpu-profile.json").exists())
+
+    def test_calibration_requires_idle_and_retains_last_good_profile_on_failure(self):
+        self.s.control("pause", {})
+        key = self.submit("queued")
+        with self.assertRaises(ValueError):
+            self.s.control("calibrate", {})
+        self.s.cpu.submit(lambda: None).result(5)
+        self.jobs.cancel(key)
+        profile = self.config.with_name("gpu-profile.json")
+        profile.write_bytes(b"previous")
+        self.s.profile = {"shared": True}
+        with self.assertLogs(level="ERROR"), patch("benchmark_gpu.benchmark", side_effect=RuntimeError):
+            self.s.control("calibrate", {})
+            self.s.cpu.submit(lambda: None).result(5)
+        self.assertEqual(self.s.calibration, "failed")
+        self.assertEqual(self.s.profile, {"shared": True})
+        self.assertEqual(profile.read_bytes(), b"previous")
+
     def test_secondary_expires_before_primary(self):
         self.s.profile = {"dual": True}
         primary = self.warm()
@@ -375,7 +441,7 @@ class SchedulerTests(unittest.TestCase):
     def test_control_auth_validation_and_persistence(self):
         client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
         settings = {"idle_seconds": 45, "secondary_idle_seconds": 10, "max_workers": 1, "reserve_mib": 6144,
-                    "service_idle_seconds": 0}
+                    "service_idle_seconds": 0, "strategy": "balanced"}
         data = {"action": "configure", **settings}
         for action in ("pause", "release", "resume", "configure"):
             self.assertEqual(client.post("/control", json={"action":action}).status_code, 401)

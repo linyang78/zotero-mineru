@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -13,6 +14,7 @@ from typing import BinaryIO, Literal
 
 import caj
 import cloud
+from job_store import JobStore
 from scheduler import Document, Scheduler
 
 ROOT = Path(__file__).resolve().parent
@@ -22,6 +24,7 @@ Priority = Literal["interactive", "normal", "batch"]
 MAX_BYTES = 512 * 1024**2
 BUFFER_BYTES = 8 * 1024**2
 CANCELLED = "已取消本地等待。已上传的云端任务可能继续计费，请在官网核对。"
+REVIEW = "云端任务状态不明，已阻止重复上传，请在官网核对。"
 
 
 def prepare_cuda():
@@ -108,35 +111,118 @@ class Jobs:
         self.output = output
         output.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
-        self.jobs = {}
+        self.store = JobStore(output) if options.get("config_path") is not None else None
+        self.jobs = self.store.load() if self.store else {}
         self.stopping = False
         self.preparing = 0
         self.scheduler = Scheduler(self, **options)
         self.cloud_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mineru-cloud")
         self.cloud_tasks = {}
+        self._recover()
 
     def shutdown(self):
         self.cloud_pool.shutdown(wait=True)
         self.scheduler.shutdown()
+        if self.store:
+            self.store.db.close()
+
+    def record(self, state, *, required=False):
+        state["updated_at"] = time.time()
+        if self.store:
+            try:
+                self.store.save(state)
+            except (sqlite3.Error, OSError):
+                if required:
+                    raise OSError("无法保存任务记录，请检查本机磁盘。") from None
+                logging.error("无法更新任务记录，请检查本机磁盘。")
+
+    def _recover(self):
+        pending = [s for s in self.jobs.values() if s["status"] in ("queued", "running")]
+        for state in pending:
+            key = state["id"]
+            try:
+                if state.pop("cancel_requested", False):
+                    state["cancelled"] = True
+                    raise ValueError(CANCELLED if state["provider"] == "cloud" else "已取消本地识别。")
+                if state["provider"] == "cloud":
+                    if not state.get("_receipt"):
+                        state["review_required"] = True
+                        raise ValueError(REVIEW)
+                    with self.lock:
+                        self._resume_cloud(state)
+                else:
+                    with self.lock:
+                        del self.jobs[key]
+                    self._resubmit(state, force=state.get("force", False))
+            except (ValueError, OSError) as exc:
+                with self.lock:
+                    state.update(status="error", error=str(exc), poll_only=bool(state.get("_receipt")))
+                    self.jobs[key] = state
+                    self.record(state)
 
     def wait(self, timeout):
         with self.scheduler.changed:
             return self.scheduler.changed.wait_for(
                 lambda: not any(s["status"] in ("running", "queued") for s in self.jobs.values()), timeout)
 
-    def _snapshot(self, state):
-        result = state.copy()
+    def _snapshot(self, state, positions=None):
+        result = {k:v for k,v in state.items() if not k.startswith("_")}
+        available = bool(state.get("path") and not state.get("review_required"))
+        result.update(can_retry=state["status"]=="error" and (available or bool(state.get("poll_only"))),
+                      can_force=state["status"]=="done" and available)
+        result.setdefault("review_required", False)
+        if state.get("seconds") and state.get("pages"):
+            result["speed"] = round(state["pages"]/state["seconds"], 2)
         if state.get("provider") == "cloud":
             return result
         if state["status"] == "queued":
             pending = self.scheduler.pending[state["id"]]
-            result["position"] = self.scheduler.order().index(pending) + 1
+            result["position"] = positions[pending.key] if positions else self.scheduler.order().index(pending) + 1
             result["wait_reason"] = self.scheduler.reason if pending.pages else "文档预处理"
         elif state["status"] == "running":
             result["position"] = 0
             if any(not slot.warm and state["id"] in slot.active for slot in self.scheduler.slots):
                 result["wait_reason"] = "正在加载模型"
+        if state.get("cancel_requested"):
+            result["wait_reason"] = "正在取消"
         return result
+
+    def history(self):
+        with self.lock:
+            positions = {doc.key:i for i,doc in enumerate(self.scheduler.order(), 1)}
+            rows = sorted(self.jobs.values(), key=lambda s:s.get("updated_at",0), reverse=True)
+            active = [s for s in rows if s["status"] in ("queued","running")]
+            recent = [s for s in rows if s["status"] in ("done","error")][:200]
+            return [self._snapshot(s, positions) for s in active + recent]
+
+    def promote(self, job_id):
+        with self.scheduler.changed:
+            state = self.jobs[job_id]
+            self.scheduler.promote(job_id)
+            return self._snapshot(state)
+
+    def retry(self, job_id, *, force=False, approved_path=None, poll_only=False):
+        with self.lock:
+            state = self.jobs[job_id]
+            if state.get("review_required"):
+                raise ValueError(REVIEW)
+            if state["provider"] == "cloud" and (
+                not approved_path or state["path"] != approved_path or state.get("poll_only", False) is not poll_only
+            ):
+                raise ValueError("请重新核对云端任务和源文件。")
+            if not self._snapshot(state)["can_force" if force else "can_retry"]:
+                raise ValueError("此任务无法重试或重新识别。")
+            if state.get("poll_only"):
+                return self._resume_cloud(state)
+        return self._resubmit(state, force=force or state.get("force", False))
+
+    def _resubmit(self, state, *, force):
+        path = Path(state["path"]) if state["path"] else self.store.snapshot(state["id"])
+        if not path.is_absolute() or path.drive.startswith("\\") or not path.is_file():
+            raise ValueError("原文件不可用，请检查源文件。")
+        with path.open("rb") as src:
+            return self._submit(src, path.suffix.lower(), state["tier"], state["priority"], state["provider"],
+                                path=state["path"], expected=state["id"], force=force, pinned=state.get("pinned", False))
 
     def lookup(self, job_id):
         with self.lock:
@@ -145,6 +231,9 @@ class Jobs:
     def cancel(self, job_id):
         with self.scheduler.changed:
             state = self.jobs[job_id]
+            if state.get("provider") != "cloud":
+                self.scheduler.cancel(job_id)
+                return self._snapshot(state)
             if job_id not in self.cloud_tasks:
                 raise ValueError("只能取消尚未完成的云端任务。")
             future, temp = self.cloud_tasks[job_id]
@@ -156,9 +245,10 @@ class Jobs:
                 self.scheduler.changed.notify_all()
             else:
                 state.update(cancel_requested=True, wait_reason="正在取消")
+            self.record(state)
             return self._snapshot(state)
 
-    def _reuse(self, job_id, dest, priority, provider):
+    def _reuse(self, job_id, dest, priority, provider, path, force):
         prev = self.jobs.get(job_id)
         if prev and prev["status"] in ("queued", "running"):
             if prev.get("provider", "local") != provider:
@@ -166,17 +256,22 @@ class Jobs:
             if prev["status"] == "queued" and prev.get("provider") != "cloud":
                 self.scheduler.pending[job_id].promote(priority)
             return self._snapshot(prev)
+        if prev and provider == "cloud" and (prev.get("review_required") or prev.get("poll_only")):
+            return self._snapshot(prev)
+        if force:
+            return None
         remote = (dest / "cloud.json").is_file()
         names = ("paper.md", "cloud.json") if remote else ("paper.md", "middle_json.json", "structured_content.json")
         required = (dest / name for name in names)
         if all(file.is_file() and file.stat().st_size > 0 for file in required):
             state = dict(id=job_id, markdown=str(dest / "paper.md"), error=None, status="done", cached=True)
-            if remote:
-                state["provider"] = "cloud"
+            state.update(provider="cloud" if remote else "local", tier=job_id.split("-")[0],
+                         priority=priority, path=path or (prev or {}).get("path", ""))
             if prev and prev["status"] == "done":
                 state.update({k: prev[k] for k in ("pages", "seconds") if k in prev})
             self.jobs[job_id] = state
-            return state.copy()
+            self.record(state)
+            return self._snapshot(state)
 
     def submit(self, path: Path, tier: Tier = "advanced", priority: Priority = "normal", *, provider="local"):
         if provider not in ("local", "cloud"):
@@ -188,12 +283,12 @@ class Jobs:
                 or not path.is_file() or not 0 < path.stat().st_size <= MAX_BYTES):
             raise ValueError("需要本机 PDF 或 CAJ 文件的绝对路径，大小不能超过 512 MiB。")
         with path.open("rb") as src:
-            return self._submit(src, ext, tier, priority, provider)
+            return self._submit(src, ext, tier, priority, provider, path=str(path))
 
     def submit_pdf(self, stream: BinaryIO):
         return self._submit(stream, ".pdf", "advanced", "agentero")
 
-    def _submit(self, src, ext, tier, priority, provider="local"):
+    def _submit(self, src, ext, tier, priority, provider="local", *, path="", expected=None, force=False, pinned=False):
         size = src.seek(0, os.SEEK_END)
         if not 0 < size <= MAX_BYTES:
             raise ValueError("文件为空或超过 512 MiB。")
@@ -205,9 +300,11 @@ class Jobs:
         checksum = hashlib.sha256(data).hexdigest() if data is not None else _digest(src)
         # Both VLM providers share the existing Advanced output and Zotero link.
         job_id = f"{tier}-{ext[1:]}-{checksum}"
+        if expected and job_id != expected:
+            raise ValueError("源文件已变化，请核对后作为新文件提交。")
         dest = self.output / job_id
         with self.lock:
-            if existing := self._reuse(job_id, dest, priority, provider):
+            if existing := self._reuse(job_id, dest, priority, provider, path, force):
                 return existing
         if self.scheduler.cloud_only:
             if provider != "cloud":
@@ -230,9 +327,13 @@ class Jobs:
                         raise ValueError("文件在读取期间发生变化，请重新提交。")
             with self.lock:
                 # Another submitter may have queued the same content while we copied it.
-                existing = self._reuse(job_id, dest, priority, provider)
+                existing = self._reuse(job_id, dest, priority, provider, path, force)
                 if existing is None:
-                    state = dict(id=job_id, markdown=None, error=None, status="queued", cached=False)
+                    state = dict(id=job_id, markdown=None, error=None, status="queued", cached=False, path=path,
+                                 provider=provider, tier=tier, priority=priority, force=force, pinned=pinned)
+                    if self.store and not path:
+                        self.store.keep_stream(job_id, source)
+                    self.record(state, required=True)
                     if provider == "cloud":
                         state.update(provider="cloud", wait_reason="等待云端提交")
                         future = self.cloud_pool.submit(self._cloud_job, state, temp, source, dest)
@@ -247,6 +348,20 @@ class Jobs:
         temp.cleanup()
         return existing
 
+    def _resume_cloud(self, previous):
+        key = previous["id"]
+        temp = tempfile.TemporaryDirectory(dir=self.output, prefix=".pending-")
+        state = dict(previous, status="queued", error=None, cancelled=False, wait_reason="查询云端进度")
+        try:
+            self.record(state, required=True)
+            future = self.cloud_pool.submit(self._cloud_job, state, temp, None, self.output / key)
+            self.cloud_tasks[key] = future, temp
+            self.jobs[key] = state
+            return self._snapshot(state)
+        except Exception:
+            temp.cleanup()
+            raise
+
     def _cloud_job(self, state, temp, source, dest):
         def progress(message):
             with self.lock:
@@ -254,17 +369,28 @@ class Jobs:
                     raise cloud.CloudError(CANCELLED)
                 state.update(status="running", wait_reason=message)
 
+        def checkpoint(receipt):
+            with self.lock:
+                if state.get("cancel_requested"):
+                    raise cloud.CloudError(CANCELLED)
+                state["_receipt"] = receipt
+                self.record(state, required=True)
+
         started = time.monotonic()
         try:
             with temp:
-                progress("本地预检 PDF")
-                # Share the one PDFium thread, but never hold it during a network call.
-                pdf, pages, *_ = self.scheduler.cpu.submit(self.scheduler.prepare, source).result()
-                result = source.parent / "cloud-result"
+                result = Path(temp.name) / "cloud-result"
                 result.mkdir()
-                with self.lock:
-                    state["pages"] = pages
-                cloud.recognize_cloud(pdf, pages, result, progress)
+                if source is None:
+                    progress("查询云端进度")
+                    cloud.recognize_cloud(None, state["pages"], result, progress, receipt=state["_receipt"])
+                else:
+                    progress("本地预检 PDF")
+                    # Share the one PDFium thread, but never hold it during a network call.
+                    pdf, pages, *_ = self.scheduler.cpu.submit(self.scheduler.prepare, source).result()
+                    with self.lock:
+                        state["pages"] = pages
+                    cloud.recognize_cloud(pdf, pages, result, progress, checkpoint=checkpoint)
                 # Serialize the final cancellation check with committing the new files.
                 with self.lock:
                     if not state.get("cancel_requested"):
@@ -281,8 +407,12 @@ class Jobs:
             self.cloud_tasks.pop(state["id"], None)
             if state.pop("cancel_requested", False):
                 final = dict(status="error", error=CANCELLED, cancelled=True)
+            state["poll_only"] = final["status"]=="error" and bool(state.get("_receipt"))
+            if not state["poll_only"]:
+                state.pop("_receipt", None)
             state.pop("wait_reason", None)
             state.update(final)
+            self.record(state)
             self.scheduler.changed.notify_all()
 
     @staticmethod
