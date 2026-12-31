@@ -39,6 +39,15 @@ def system_language():
 
 # Stable replies from the command-line client and the Windows service.
 EN = {
+    "等待预热": "Waiting to prewarm",
+    "正在预热": "Prewarming",
+    "检测到仿真显存占用，暂停调度": "Yielding to a simulation GPU workload",
+    "等待仿真显存稳定": "Waiting for GPU memory to stabilize",
+    "请在本地队列空闲且未暂停时预热。": "Wait until the local queue is idle and not paused.",
+    "仿真优先时不保留预热模型。": "Simulation first mode does not retain a prewarmed model.",
+    "仿真联动期间暂不支持校准。": "Disable simulation monitoring before calibration.",
+    "预热需要本地 GPU 服务 2.2.0 或以上版本。": "Prewarming requires local GPU service 2.2.0 or later.",
+    "仿真让出": "Yielding to simulation",
     "此任务的记录损坏，已阻止重复提交。请先核对任务记录。": "This job record is damaged. Check the job history before submitting again.",
     "正在校准": "Calibrating",
     "正在校准 GPU": "Calibrating the GPU",

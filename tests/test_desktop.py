@@ -206,6 +206,34 @@ class SchedulerControlsTest(unittest.TestCase):
         self.wait_for_response()
         self.control.assert_called_with("configure", idle_seconds=600, max_workers=1, reserve_mib=8192)
 
+    def test_prewarm_needs_explicit_confirmation_and_supported_idle_service(self):
+        self.assertTrue(self.panel.prewarm.instate(["disabled"]))
+        state = self.data["scheduler"]
+        state.update(prewarm="idle", simulation_link=False, adaptive_idle=True, effective_idle_seconds=88)
+        self.data["idle"] = True
+        self.panel.update(self.data)
+        self.assertIn("88", self.panel.activity["text"])
+        with patch("desktop.messagebox.askokcancel", side_effect=[False, True]):
+            self.panel.prewarm.invoke()
+            self.control.assert_called_once_with(None)
+            state["prewarm"] = "running"
+            self.panel.prewarm.invoke()
+            self.wait_for_response()
+            self.control.assert_called_with("prewarm")
+            self.assertTrue(self.panel.prewarm.instate(["disabled"]))
+        state["prewarm"] = "idle"
+        self.panel.settings.invoke()
+        win, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        win.withdraw()
+        box, = win.winfo_children()
+        for item in box.winfo_children():
+            if isinstance(item, ttk.Checkbutton):
+                item.invoke()
+        next(w for w in box.winfo_children() if isinstance(w, ttk.Button) and w["text"] == "应用").invoke()
+        self.wait_for_response()
+        self.assertIs(self.control.call_args.kwargs["simulation_link"], True)
+        self.assertIs(self.control.call_args.kwargs["adaptive_idle"], False)
+
     def test_idle_exit_and_heartbeat(self):
         self.data["api_version"] = 1
         self.data["scheduler"]["service_idle_seconds"] = 0

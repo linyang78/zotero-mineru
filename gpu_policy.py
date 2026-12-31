@@ -6,6 +6,8 @@ from collections import deque
 from dataclasses import dataclass
 
 MIB = 1024**2
+SIMULATORS = {"matlab.exe", "matlabworker.exe", "ansysedt.exe", "ansysedt-ng.exe",
+              "maxwell.exe", "maxwell2d.exe", "maxwell3d.exe"}
 
 
 class _CounterItem(ct.Structure):
@@ -46,7 +48,7 @@ class Monitor:
         except (AttributeError, OSError):
             pass
 
-    def _dedicated(self, pids):
+    def _dedicated(self, pids, *, partial=False):
         if not pids:
             return 0
         if not self._pdh or self._pdh.PdhCollectQueryData(self._query):
@@ -66,7 +68,20 @@ class Monitor:
             pid = int(item.name.split("_", 2)[1])
             if pid in pids:
                 usage[pid] = usage.get(pid, 0) + item.value
-        return sum(usage.values()) // MIB if usage.keys() == pids else None
+        return sum(usage.values()) // MIB if partial or usage.keys() == pids else None
+
+    def simulation_mib(self):
+        """An open application alone is not evidence of GPU work."""
+        try:
+            import psutil
+        except ImportError:
+            return None
+        try:
+            pids = {p.pid for p in psutil.process_iter(["name"])
+                    if (p.info["name"] or "").lower() in SIMULATORS}
+            return self._dedicated(pids, partial=True)
+        except (psutil.Error, OSError, ValueError):
+            return None
 
     def sample(self, pids=()):
         data = dict(total_mib=None, free_mib=None, utilization=None, worker_mib=None)
@@ -100,6 +115,7 @@ class Decision:
     emergency: bool = False
     reason: str = ""
     shared: bool = False
+    hold: bool = False
 
 
 class Policy:
@@ -110,12 +126,19 @@ class Policy:
         self._recover_at = self._expand_at = float("-inf")
         self._workers = 0
         self._peak = 0
+        self.simulation_active = False
+        self._sim_since = None
+        self._sim_until = 0
 
     def decide(self, memory, *, now, workers, backlog, active=0, heavy=False,
                reserve_mib=5120, max_workers=2, dual_verified=False, shared_verified=False,
-               primary_peak_mib=10752, secondary_peak_mib=12288, strategy="balanced"):
+               primary_peak_mib=10752, secondary_peak_mib=12288, strategy="balanced", simulation_link=False):
         total, free = memory.get("total_mib"), memory.get("free_mib")
         own, util = memory.get("worker_mib"), memory.get("utilization")
+        if not simulation_link:
+            self.simulation_active = False
+            self._sim_since = None
+            self._sim_until = 0
         if workers != self._workers:
             self._workers = workers
             self._samples.clear()
@@ -124,6 +147,8 @@ class Policy:
         if not total or free is None or not 0 <= free <= total:
             self._samples.clear()
             self._expand_at = now + 30
+            if self.simulation_active:
+                self._sim_until = now + 30
             return Decision(0, reason="无法获取显存，等待恢复")
 
         # A drop in free VRAM alone can be our own model loading.
@@ -137,7 +162,8 @@ class Policy:
             while self._samples and now - self._samples[0][0] > 2.5:
                 self._samples.popleft()
             spike = any(external - previous >= 1024 for _, previous in self._samples)
-            self._samples.append((now, external))
+            if not self._samples or now - self._samples[-1][0] >= 1 or external != self._samples[-1][1]:
+                self._samples.append((now, external))
             if workers == 1:
                 self._peak = max(self._peak, own)
         else:
@@ -152,6 +178,25 @@ class Policy:
             if spike and workers:
                 self._recover_at = now + 30
                 return Decision(0, True, "仿真优先，检测到外部显存需求增长")
+        if simulation_link:
+            simulation = memory.get("simulation_mib")
+            pressure = simulation is not None and (simulation >= 1024 or
+                       (simulation >= 256 and (spike or free < reserve + 2048)))
+            if pressure:
+                if self._sim_since is None:
+                    self._sim_since = now
+                self._sim_until = now + 30
+            else:
+                self._sim_since = None
+                if self.simulation_active and (simulation is None or spike or free < reserve
+                        or (not workers and (free < primary + reserve or (util or 0) >= 90))):
+                    self._sim_until = now + 30
+            self.simulation_active = now < self._sim_until
+            if self.simulation_active:
+                reason = "检测到仿真显存占用，暂停调度" if pressure else "等待仿真显存稳定"
+                if free <= 2048 or (pressure and now - self._sim_since >= 2):
+                    return Decision(0, True, reason)
+                return Decision(workers if free >= reserve else 0, reason=reason, hold=True)
         if free < 4096 or (workers < 2 and free < reserve):
             self._recover_at = now + 30
             return Decision(0, free <= 2048, "显存紧张，优先其他程序")

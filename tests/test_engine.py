@@ -91,6 +91,7 @@ class TestJobs(unittest.TestCase):
             current = self.jobs.submit(first)
             self.assertTrue(started.wait(5))
             next_job = self.jobs.submit(second)
+            self.assertGreaterEqual(self.jobs.lookup(next_job["id"])["wait_seconds"], next_job["wait_seconds"])
             self.assertEqual(self.jobs.submit(self.pdf)["position"], 2)
             for position, job in enumerate([current, next_job, retry]):
                 self.assertEqual(client.get("/jobs/" + job["id"]).json()["position"], position)
@@ -154,6 +155,7 @@ class TestJobs(unittest.TestCase):
                 self.assertTrue(cached["cached"])
                 self.assertEqual(cached["pages"], first["pages"])
                 self.assertEqual(cached["seconds"], first["seconds"])
+                self.assertNotIn("speed", cached)
 
     @patch("engine.BUFFER_BYTES", 2)
     def test_changed_stream_is_not_queued(self):

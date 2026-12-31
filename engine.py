@@ -172,12 +172,13 @@ class Jobs:
         result.update(can_retry=state["status"]=="error" and (available or bool(state.get("poll_only"))),
                       can_force=state["status"]=="done" and available)
         result.setdefault("review_required", False)
-        if state.get("seconds") and state.get("pages"):
+        if not state.get("cached") and state.get("seconds") and state.get("pages"):
             result["speed"] = round(state["pages"]/state["seconds"], 2)
         if state.get("provider") == "cloud":
             return result
         if state["status"] == "queued":
             pending = self.scheduler.pending[state["id"]]
+            result["wait_seconds"] = round(max(0, time.monotonic() - pending.created), 3)
             result["position"] = positions[pending.key] if positions else self.scheduler.order().index(pending) + 1
             result["wait_reason"] = self.scheduler.reason if pending.pages else "文档预处理"
         elif state["status"] == "running":
@@ -300,6 +301,7 @@ class Jobs:
 
     def _submit(self, src, ext, tier, priority, provider="local", *, path="", expected=None, force=False, pinned=False,
                 page_range=None):
+        entered = time.monotonic()
         size = src.seek(0, os.SEEK_END)
         if not 0 < size <= MAX_BYTES:
             raise ValueError("文件为空或超过 512 MiB。")
@@ -359,7 +361,7 @@ class Jobs:
                         future = self.cloud_pool.submit(self._cloud_job, state, temp, source, dest)
                         self.cloud_tasks[job_id] = future, temp
                     else:
-                        self.scheduler.enqueue(Document(state, temp, source, dest, tier, priority))
+                        self.scheduler.enqueue(Document(state, temp, source, dest, tier, priority, created=entered))
                     self.jobs[job_id] = state
                     return self._snapshot(state)
         except Exception:

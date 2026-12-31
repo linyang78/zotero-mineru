@@ -24,6 +24,12 @@ class Telemetry(FakeMonitor):
         self.external = 0
         self.dual = threading.Event()
         self.sampled = threading.Event()
+        self.simulation = 0
+        self.probes = 0
+
+    def simulation_mib(self):
+        self.probes += 1
+        return self.simulation
 
     def sample(self, pids=()):
         result = super().sample(pids)
@@ -385,6 +391,100 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(next_task.worker.closed.wait(5))
         self.assertFalse(next_task.worker.forced)
 
+    def test_prewarm_runs_a_synthetic_page_in_the_same_worker(self):
+        self.s.control("prewarm", {})
+        warmup = self.starts.get(timeout=5)
+        self.assertIsNone(warmup.key)
+        self.assertTrue(warmup.source.read_bytes().startswith(b"%PDF"))
+        self.assertEqual(self.s.prewarm, "running")
+        self.assertFalse(self.jobs.jobs)
+        self.complete(warmup)
+        with self.s.changed:
+            self.assertTrue(self.s.changed.wait_for(lambda: self.s.prewarm == "ready", 5))
+        self.assertFalse(warmup.source.exists())
+        self.assertEqual(self.s.completed, 0)
+        task = self.take(self.submit("hot"))
+        self.assertIs(task.worker, warmup.worker)
+        self.complete(task)
+        self.assertTrue(self.jobs.wait(5))
+        state = self.jobs.lookup(task.key)
+        self.assertFalse(state["cold"])
+        self.assertGreaterEqual(state["wait_seconds"], 0)
+        self.assertEqual(self.s.completed, 1)
+        self.assertEqual(self.s.status()["memory"]["peak_worker_mib"], 10000)
+
+    def test_prewarm_release_and_cancel_never_enqueue_a_document(self):
+        self.s.control("prewarm", {})
+        warmup = self.starts.get(timeout=5)
+        self.s.control("release", {})
+        self.assertTrue(warmup.worker.closed.wait(5))
+        with self.s.changed:
+            self.assertTrue(self.s.changed.wait_for(lambda: not self.s.releasing, 5))
+        self.assertTrue(warmup.worker.forced)
+        self.assertEqual(self.s.prewarm, "cancelled")
+        self.assertFalse(warmup.source.exists())
+        self.assertFalse(self.jobs.jobs or self.s.pending)
+        with self.assertRaises(ValueError):
+            self.s.control("prewarm", {})
+        self.s.control("resume", {})
+        self.advance(1, external=19000)
+        self.s.control("prewarm", {})
+        self.advance(1, external=19000)
+        self.assertEqual(self.s.prewarm, "queued")
+        self.s.control("release", {})
+        self.assertEqual(self.s.prewarm, "cancelled")
+        self.assertTrue(self.starts.empty())
+
+    def test_failed_prewarm_leaves_queue_usable(self):
+        with self.assertLogs(level="ERROR"), patch("scheduler.tempfile.TemporaryDirectory", side_effect=OSError):
+            self.s.control("prewarm", {})
+            with self.s.changed:
+                self.assertTrue(self.s.changed.wait_for(lambda: self.s.prewarm == "failed", 5))
+        self.s.control("prewarm", {})
+        warmup = self.starts.get(timeout=5)
+        warmup.worker.events.put((None, 0, "model unavailable", True))
+        with self.s.changed:
+            self.s.changed.notify_all()
+            self.assertTrue(self.s.changed.wait_for(lambda: self.s.prewarm == "failed", 5))
+        self.assertFalse(self.s.paused or self.s.slots)
+        self.assertEqual(self.s.failed, 0)
+        self.complete(self.take(self.submit("after-failure")))
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_linked_simulation_blocks_then_requeues_and_respects_pause(self):
+        self.assertEqual(self.monitor.probes, 0)
+        self.s.control("configure", {"simulation_link":True})
+        first, later = self.queue_batch(["first", "later"])
+        task = self.take(first)
+        self.monitor.simulation = 2048
+        self.advance(1, external=2048)
+        self.assertFalse(task.worker.closed.is_set())
+        self.advance(3, external=2048)
+        self.assertTrue(task.worker.closed.wait(5))
+        self.s.control("pause", {})
+        self.monitor.simulation = 0
+        self.advance(12)
+        self.assertTrue(self.s.status()["simulation_active"])
+        self.advance(31)
+        with self.s.changed:
+            self.assertTrue(self.s.paused)
+            self.assertFalse(self.s.status()["simulation_active"])
+        self.assertTrue(self.starts.empty())
+        self.s.control("resume", {})
+        for key in (first, later):
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+        self.assertTrue(self.jobs.lookup(first)["cold"])
+
+    def test_adaptive_idle_never_extends_the_user_limit(self):
+        self.s.control("configure", {"adaptive_idle":True})
+        worker = self.warm()
+        self.assertLess(self.s.status()["effective_idle_seconds"], self.s.settings["idle_seconds"])
+        self.s.control("configure", {"idle_seconds":35})
+        self.assertEqual(self.s.status()["effective_idle_seconds"], 35)
+        self.advance(31)
+        self.assertTrue(worker.closed.wait(5))
+
     def test_calibration_excludes_submissions_and_stop_then_cancels(self):
         client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
         client.headers["Authorization"] = "Bearer test"
@@ -441,7 +541,7 @@ class SchedulerTests(unittest.TestCase):
     def test_control_auth_validation_and_persistence(self):
         client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
         settings = {"idle_seconds": 45, "secondary_idle_seconds": 10, "max_workers": 1, "reserve_mib": 6144,
-                    "service_idle_seconds": 0, "strategy": "balanced"}
+                    "service_idle_seconds": 0, "strategy": "balanced", "simulation_link": False, "adaptive_idle": False}
         data = {"action": "configure", **settings}
         for action in ("pause", "release", "resume", "configure"):
             self.assertEqual(client.post("/control", json={"action":action}).status_code, 401)

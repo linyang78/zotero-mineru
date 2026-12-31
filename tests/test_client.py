@@ -145,6 +145,7 @@ class BatchTest(unittest.TestCase):
         self.assertIn("0 MiB", client.release_note(state))
         unknown = self.release({"workers": [], "memory": {"worker_mib": None}})
         self.assertIn("读数不可用", client.release_note(unknown))
+        self.assertIsNone(client.release_note(dict(state, prewarm="running")))
         self.start.assert_not_called()
 
     def test_release_never_repauses_or_claims_success_on_uncertainty(self):

@@ -104,7 +104,7 @@ def duration(seconds):
 
 def release_note(state):
     memory = state.get("memory")
-    if state.get("calibration") == "running":
+    if state.get("calibration") == "running" or state.get("prewarm") in ("queued", "running"):
         return None
     if state.get("paused") is not True or state.get("workers") != [] or not isinstance(memory, dict):
         return None
@@ -124,6 +124,8 @@ def control(action=None, **settings):
             raise ValueError("轻量版不支持 GPU 调度。")
         if not isinstance(info.get("scheduler"), dict):
             raise RuntimeError("旧版服务不支持调度控制，请在空闲时重启服务。")
+        if action == "prewarm" and "prewarm" not in info["scheduler"]:
+            raise ValueError("预热需要本地 GPU 服务 2.2.0 或以上版本。")
         result = response_data(client.post("/control", json={"action": action, **settings}, headers=authorization()))
         if not isinstance(result.get("scheduler"), dict) or not result["scheduler"].get("mode"):
             raise RuntimeError("调度服务未返回有效状态，请核对后再操作。")
@@ -244,7 +246,8 @@ if __name__ == "__main__":
                         help="cloud 会将文件发送给 MinerU 官方精准解析 API")
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument("--set-cloud-token", action="store_true", help="通过隐藏输入保存官方 Token")
-    for action, help_text in (("pause", "暂停队列"), ("resume", "恢复队列"), ("release", "立即让出 GPU 并暂停队列")):
+    for action, help_text in (("pause", "暂停队列"), ("resume", "恢复队列"), ("release", "立即让出 GPU 并暂停队列"),
+                              ("prewarm", "用一页合成文档预热本地 GPU 模型")):
         commands.add_argument("--" + action, action="store_const", dest="action", const=action, help=help_text)
     args = parser.parse_args()
     try:
@@ -264,6 +267,8 @@ if __name__ == "__main__":
             state = control(args.action)["scheduler"]
             if args.action == "release":
                 print(release_note(state))
+            elif args.action == "prewarm":
+                print("预热状态", state.get("prewarm"), "· 请用 status.cmd 查看进度。")
             else:
                 print(state["mode"], state.get("reason") or "")
             sys.exit(0)

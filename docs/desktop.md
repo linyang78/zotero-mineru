@@ -1,5 +1,9 @@
 # 桌面与命令行调度
 
+2.2.0 本地版支持点击「预热…」或运行 `.\.venv\Scripts\python.exe client.py --prewarm`。等待队列空闲且未暂停后操作。确认预热完成再提交首篇。预热本身会使用 GPU。立即让出会取消预热并保留手动暂停。
+
+「调度设置」可分别开启仿真联动、自适应保温。联动会在识别到 MATLAB、Maxwell 等进程的实际显存压力后让出资源。自适应保温只会缩短原有空闲时限。多卡、性能计数器不可用或程序名称不同可能导致监测不准确。详见 [2.2 实测](validation-2.2.md)。
+
 ## Language / 语言
 
 Open `desktop.cmd` and use **Language** in the upper-right corner. **System** follows your Windows display language, choosing Simplified Chinese for Chinese locales and English otherwise. You can explicitly choose **English** or **简体中文**. Switching languages preserves the selected files, processing mode and results. This setting only affects the desktop app. The CLI and Zotero have independent interfaces.

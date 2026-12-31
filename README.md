@@ -151,6 +151,16 @@ Keep the private `.outputs-jobs.sqlite3` database beside `outputs`. It stores so
 
 ## GPU management and CLI
 
+### Warm-up and simulation workloads in 2.2
+
+With a local GPU service version 2.2.0 or later, open **Tools → MinerU Task Center**. The desktop scheduler has the same controls. Settings are shared by clients of that installation.
+
+- **Warm up GPU** uses a generated page when the local queue is idle and unpaused. No document is selected or uploaded. This moves model loading ahead of the first real job and consumes VRAM. **Release GPU** cancels warm-up and pauses local work. Resume explicitly when ready.
+- **Adaptive idle timeout** can shorten the configured unload delay when jobs arrive close together or VRAM is tight. It never extends your limit. **Simulation first** continues to unload idle workers immediately.
+- **Simulation link** is optional. It watches dedicated GPU memory attributed to known MATLAB, Maxwell and Ansys Electronics Desktop processes on Windows. It holds new work under pressure, releases workers if demand persists and waits for a stable 30-second window before resuming eligible work. A manual pause stays in effect. No other application is controlled or stopped.
+
+The switches default to off. Memory readings are sampled. Attribution can be unavailable, especially with multiple GPUs. For a large simulation, explicitly release the GPU and verify free memory before starting. Task Center separates queue time, estimates, actual seconds per page and service-session memory peaks. A cache hit has no new inference rate. See the [2.2 measurements](docs/validation-2.2.md).
+
 Choose Balanced, Fast, Low usage or Simulation first in Task Center or the desktop scheduler. Fast still requires measured headroom. Low usage limits concurrency and unloads early. Simulation first increases the reserve and unloads idle workers immediately. Use **Release GPU** for explicit control. Optional calibration in Task Center uses generated documents only. Start with no active jobs or loaded models and at least 16 GiB free. It saves a machine-specific report and enables only modes that pass the speed, memory and output checks. Recalibrate after a hardware, driver or runtime change.
 
 Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check. The server loads weights on demand and unloads idle workers after five minutes by default. The optional second instance expires after 30 seconds. New deployments start conservatively. Use `benchmark_gpu.py` to compare serial, shared-model and dual-process execution. Review the measured report before saving it as `.local/gpu-profile.json` and restarting an idle server. Automatic concurrency requires matching hardware and runtime fingerprints, consistent results, and measured gains.
@@ -158,6 +168,7 @@ Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check.
 ```powershell
 .\.venv\Scripts\python.exe client.py 'D:\papers\sample.pdf'
 .\.venv\Scripts\python.exe client.py --tier standard 'D:\papers\folder'
+.\.venv\Scripts\python.exe client.py --prewarm
 .\.venv\Scripts\python.exe client.py --release
 .\.venv\Scripts\python.exe client.py --resume
 ```

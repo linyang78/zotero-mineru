@@ -45,8 +45,12 @@ async function qaTasks(window, root, check) {
         throw new Error('Unexpected task endpoint');
       }
       posts.push({ route, ...body });
-      if (body.action === 'configure') s.strategy = body.strategy;
+      if (body.action === 'configure') {
+        for (const key of ['strategy','adaptive_idle','simulation_link']) if (key in body) s[key] = body[key];
+      }
       if (['pause','release','resume'].includes(body.action)) s.paused = body.action !== 'resume';
+      if (body.action === 'prewarm') s.prewarm = 'running';
+      if (body.action === 'release' && s.prewarm === 'running') s.prewarm = 'cancelled';
       if (body.action === 'calibrate') s.calibration = 'running';
       if (body.action === 'cancel_calibration') s.calibration = 'cancelled';
     };
@@ -87,6 +91,53 @@ async function qaTasks(window, root, check) {
     await click(get('cancel_calibration'));
     check(s.calibration === 'cancelled' && get('calibration').textContent.includes('shared'), 'T09', '校准可取消，显示验证通过的并发模式');
     busy = false;
+    check(get('tuning').hidden, 'T15', '旧服务隐藏新增 GPU 控制');
+    Object.assign(s, { server_version:'2.2.0', prewarm:'idle', strategy:'balanced', simulation_link:false,
+      adaptive_idle:false, effective_idle_seconds:300, workers:[], simulation_active:false });
+    Object.assign(s.memory, { peak_worker_mib:9600, min_free_mib:12055 });
+    Object.assign(jobs[1], { cold:true, wait_seconds:1.25, estimate_seconds:3 });
+    jobs.push({ id:'g', provider:'local', status:'done', cached:true, seconds:77, pages:4, speed:88, wait_seconds:2 });
+    await click(get('refresh'));
+    check(!get('tuning').hidden && !get('simulation').checked && !get('adaptive').checked &&
+      get('stats').textContent.includes('9600') && get('stats').textContent.includes('12055'),
+      'T16', '本地版新增开关默认关闭，分列本次会话显存峰值和最低可用显存');
+    const times = get('jobs').children[1].cells;
+    check(times[1].textContent.includes('冷启动') && times[3].textContent === '1.25 秒' &&
+      times[4].textContent === '3 秒' && times[5].textContent === '2 秒' && times[6].textContent.includes('0.50 秒/页'),
+      'T17', '冷启动、等待、预估、实耗和单页用时分别展示');
+    check([...get('jobs').lastElementChild.cells].slice(3,7).every(cell => cell.textContent === '—'),
+      'T18', '缓存命中不沿用历史耗时和速度');
+    await click(get('simulation'));
+    await click(get('adaptive'));
+    check(posts.at(-2).simulation_link === true && posts.at(-1).adaptive_idle === true &&
+      !('simulation_link' in posts.at(-1)) && s.strategy === 'balanced', 'T19', '两个开关仅提交改动字段，不覆盖当前策略');
+    check(get('prewarm').disabled, 'T20', '已有本地任务时不允许额外预热');
+    jobs[0].status = 'done';
+    await click(get('refresh'));
+    agree = false;
+    const before = posts.length;
+    await click(get('prewarm'));
+    check(posts.length === before && prompt.includes('合成') && prompt.includes('显存'), 'T21', '拒绝预热时不提交请求');
+    agree = true;
+    await click(get('prewarm'));
+    check(posts.at(-1).action === 'prewarm' && get('prewarm').disabled && get('readiness').textContent.includes('预热中'),
+      'T22', '显式预热并跟踪预热阶段，禁止重复提交');
+    await click(get('release'));
+    check(s.paused && get('prewarm').disabled && get('readiness').textContent.includes('已取消'),
+      'T23', '释放 GPU 会取消预热并保留暂停');
+    s.simulation_active = true;
+    s.memory.simulation_mib = 6200;
+    s.reason = '检测到仿真显存占用，暂停调度';
+    await click(get('refresh'));
+    check(get('readiness').textContent.includes('6200') && get('prewarm').disabled && s.paused,
+      'T24', '仿真压力期间仅显示汇总，保留手动暂停');
+    s.reason = '';
+    s.simulation_active = false;
+    s.effective_idle_seconds = 450;
+    await click(get('refresh'));
+    check(s.paused && get('readiness').textContent.includes('450') && posts.at(-1).action === 'release',
+      'T25', '稳定后展示当前生效的保温时间，不自动继续手动暂停');
+    await click(get('resume'));
     await IOUtils.writeUTF8(path, '%PDF-1.4 synthetic');
     const file = await Zotero.Attachments.linkFromFile({ file:path, contentType:'application/pdf' });
     pane.getSelectedItems = () => [file, file];
@@ -98,7 +149,8 @@ async function qaTasks(window, root, check) {
       'T11', '仅把勾选的本机文件交给已有本地识别流程');
     health.engine = 'cloud';
     await click(get('refresh'));
-    check(get('gpu').hidden && get('local').disabled && !get('cloud').disabled, 'T12', '轻量版不显示 GPU 控制，不自动切换上传');
+    check(get('gpu').hidden && get('tuning').hidden && get('local').disabled && !get('cloud').disabled,
+      'T12', '轻量版不显示 GPU 控制，不自动切换上传');
     const count = posts.length;
     error = true;
     await click(get('refresh'));
@@ -111,6 +163,14 @@ async function qaTasks(window, root, check) {
     await idle();
     check(get('title').textContent === 'MinerU Task Center' && get('jobs').textContent.includes('Check cloud job')
       && get('close').textContent === 'Close', 'T14', '任务历史与操作支持英文');
+    health.engine = 'lmdeploy';
+    s.prewarm = 'ready';
+    s.workers = [{ state:'空闲', slot:1 }];
+    s.reason = '等待仿真显存稳定';
+    await click(get('refresh'));
+    check(get('readiness').textContent.includes('Ready') && get('jobs').textContent.includes('0.50 s/page') &&
+      get('stats').textContent.includes('stabilize') && !/[\u4e00-\u9fff]/.test(get('readiness').textContent),
+      'T26', '英文显示模型就绪、等待原因和实测速度');
   }
   finally {
     ({ taskRequest, run, busy } = saved);

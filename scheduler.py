@@ -73,10 +73,11 @@ class Slot:
     last_used: float = field(default_factory=time.monotonic)
     warm: bool = False
     closing: bool = False
+    warming: tempfile.TemporaryDirectory | None = None
 
 
 DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, max_workers=2,
-                service_idle_seconds=0, strategy="balanced")
+                service_idle_seconds=0, strategy="balanced", simulation_link=False, adaptive_idle=False)
 
 
 class Scheduler:
@@ -94,6 +95,9 @@ class Scheduler:
         self.pending = {}
         self.slots = []
         self.calibration = "idle"
+        self.prewarm = "idle"
+        self.last_completion = self.warm_window = None
+        self.peak_worker_mib = self.min_free_mib = None
         self.cancel_calibration = threading.Event()
         self.paused = self.releasing = self.exiting = False
         self.reason = ""
@@ -112,6 +116,7 @@ class Scheduler:
         self.monitor = monitor or Monitor()
         self.name = self.monitor.name
         self.memory = self.monitor.sample()
+        self.min_free_mib = self.memory.get("free_mib")
         self.worker_factory = worker_factory or Worker
         self.policy = Policy()
         self.costs = CostModel()
@@ -129,6 +134,8 @@ class Scheduler:
         bounds = {"idle_seconds":(30, 3600), "secondary_idle_seconds":(5, 300), "service_idle_seconds":(300, 86400),
                   "reserve_mib":(4096, 16384), "max_workers":(1, 2)}
         for name, value in settings.items():
+            if name in ("adaptive_idle", "simulation_link") and type(value) is bool:
+                continue
             if name == "strategy" and value in ("balanced", "fast", "low", "simulation"):
                 continue
             if name == "service_idle_seconds" and type(value) is int and value == 0:
@@ -147,8 +154,22 @@ class Scheduler:
                     self.paused = True
             elif self.calibration == "running":
                 raise ValueError("正在校准 GPU，请完成或取消校准后再操作。")
+            elif action == "prewarm":
+                if (self.jobs.stopping or self.paused or self.releasing or self.pending or self.jobs.preparing
+                        or any(s.active or s.closing or s.warming for s in self.slots)):
+                    raise ValueError("请在本地队列空闲且未暂停时预热。")
+                if self.settings["strategy"] == "simulation":
+                    raise ValueError("仿真优先时不保留预热模型。")
+                if self.slots and self.slots[0].warm:
+                    self.slots[0].last_used = time.monotonic()
+                    self.prewarm = "ready"
+                else:
+                    self.prewarm = "queued"
             elif action == "calibrate":
+                if self.policy.simulation_active:
+                    raise ValueError("仿真联动期间暂不支持校准。")
                 if (not self.config_path or self.jobs.stopping or self.slots or self.pending or self.jobs.preparing
+                        or self.prewarm == "queued"
                         or any(s["status"] in ("queued", "running") for s in self.jobs.jobs.values())):
                     raise ValueError("请先完成任务并释放 GPU。")
                 reserve = max(self.settings["reserve_mib"], 5120)
@@ -165,11 +186,12 @@ class Scheduler:
                     tmp.write_text(json.dumps(updated), encoding="utf-8")
                     tmp.replace(self.config_path)
                 self.settings = updated
-            elif action == "pause":
+            elif action in ("pause", "release"):
                 self.paused = True
-            elif action == "release":
-                self.paused = True
-                self.releasing = bool(self.slots)
+                if self.prewarm == "queued":
+                    self.prewarm = "cancelled"
+                if action == "release" or self.prewarm == "running":
+                    self.releasing = bool(self.slots)
             elif action == "resume":
                 if self.releasing:
                     raise ValueError("显存正在释放，请等工作进程退出。")
@@ -220,6 +242,19 @@ class Scheduler:
         lanes = max(1, len(active))
         return round(serial + max(max(remaining, default=0), sum(remaining) / lanes), 1)
 
+    def _idle_limit(self):
+        limit = self.settings["idle_seconds"]
+        if self.settings["strategy"] == "simulation":
+            return 0
+        if self.settings["strategy"] == "low":
+            return min(30, limit)
+        if self.settings["adaptive_idle"]:
+            if (self.memory.get("free_mib") or 0) < self.settings["reserve_mib"] + 2048:
+                return min(30, limit)
+            if self.warm_window is not None:
+                return min(self.warm_window, limit)
+        return limit
+
     def status(self):
         workers = []
         for slot in self.slots:
@@ -230,12 +265,17 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
+        if self.prewarm in ("queued", "running") and not self.releasing:
+            mode = "等待预热" if self.prewarm == "queued" else "正在预热"
         if self.calibration == "running":
             mode = "正在校准"
-        return dict(server_version="2.1.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
+        memory = dict(self.memory, peak_worker_mib=self.peak_worker_mib, min_free_mib=self.min_free_mib)
+        return dict(server_version="2.2.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
+                    prewarm=self.prewarm, simulation_active=not self.cloud_only and self.policy.simulation_active,
+                    effective_idle_seconds=self._idle_limit(),
                     paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
-                    memory=self.memory, verified_modes=list(self.profile), **self.settings)
+                    memory=memory, verified_modes=list(self.profile), **self.settings)
 
     def order(self):
         now = time.monotonic()
@@ -326,6 +366,9 @@ class Scheduler:
             self._failed(doc, str(exc))
             return
         elapsed = slot.last_used - doc.started
+        self.warm_window = (120 if self.last_completion is None
+                            else max(60, round((doc.created - self.last_completion) * 1.5)))
+        self.last_completion = slot.last_used
         self.completed += 1
         if self.costs.observe(pages, doc.tier, doc.features, elapsed, cold=cold, retry=doc.attempts > 1):
             for pending in self.pending.values():
@@ -340,10 +383,15 @@ class Scheduler:
         slot.closing = True
         self.changed.release()
         try:
-            slot.worker.close(force or bool(slot.active))
+            slot.worker.close(force or bool(slot.active) or bool(slot.warming))
         finally:
             self.changed.acquire()
         self.slots.remove(slot)
+        if slot.warming:
+            slot.warming.cleanup()
+            self.prewarm = "failed" if failure else "cancelled"
+        elif not self.slots and self.prewarm == "ready":
+            self.prewarm = "idle"
         for number, remaining in enumerate(self.slots, 1):
             remaining.number = number
         self.next_sample = 0
@@ -367,21 +415,62 @@ class Scheduler:
             try:
                 while (event := slot.worker.poll()) is not None:
                     key, pages, error, fatal = event
-                    if fatal:
-                        self._retire(slot, failure=error, force=True)
+                    if fatal or (slot.warming and (error or pages != 1)):
+                        self._retire(slot, failure=error or "GPU worker failed", force=True)
                         break
+                    if slot.warming:
+                        slot.warming.cleanup()
+                        slot.warming = None
+                        slot.warm = True
+                        slot.last_used = time.monotonic()
+                        self.prewarm = "cancelled" if self.releasing else "ready"
+                        self.changed.notify_all()
+                        continue
                     self._finish(slot, slot.active.pop(key), pages, error)
                     self.changed.notify_all()
             except (EOFError, OSError):
                 if slot in self.slots:
                     self._retire(slot, failure="GPU 工作进程意外退出", force=True)
 
+    def _start_prewarm(self):
+        temp = None
+        try:
+            from reportlab.pdfgen.canvas import Canvas
+
+            temp = tempfile.TemporaryDirectory(prefix="mineru-warm-", ignore_cleanup_errors=True)
+            folder = Path(temp.name)
+            source = folder / "warm.pdf"
+            pdf = Canvas(str(source), invariant=1)
+            pdf.setFont("Helvetica", 18)
+            pdf.drawString(64, 700, "Synthetic rotor position at time t")
+            pdf.setFont("Times-Italic", 24)
+            pdf.drawString(215, 570, "s = 2t")
+            pdf.setFont("Times-Roman", 14)
+            pdf.drawString(275, 580, "2")
+            pdf.drawString(480, 570, "(1)")
+            pdf.save()
+            result = folder / "result"
+            result.mkdir()
+            slot = Slot(self.worker_factory(1), 1, warming=temp, last_used=time.monotonic())
+            self.slots.append(slot)
+            self.prewarm = "running"
+            self.next_sample = 0
+            slot.worker.submit(None, source, result, "advanced")
+        except Exception:
+            if self.slots:
+                self._retire(self.slots[0], failure="prewarm", force=True)
+            elif temp:
+                temp.cleanup()
+            self.prewarm = "failed"
+            logging.exception("GPU prewarm failed")
+            self.changed.notify_all()
+
     def _start(self, slot, doc):
         doc.attempts += 1
         doc.started = time.monotonic()
         self.pending.pop(doc.key)
         slot.active[doc.key] = doc
-        doc.state.update(status="running")
+        doc.state.update(status="running", wait_seconds=round(max(0, doc.started - doc.created), 3), cold=not slot.warm)
         self.jobs.record(doc.state)
         try:
             doc.result.mkdir()
@@ -394,6 +483,10 @@ class Scheduler:
             self.reason = "正在校准 GPU"
             self.memory = self.monitor.sample()
             self.memory["worker_mib"] = None  # Calibration has a separate pool of workers.
+            if self.settings["simulation_link"]:
+                self.memory["simulation_mib"] = self.monitor.simulation_mib()
+                if (self.memory["simulation_mib"] or 0) >= 1024:
+                    self.cancel_calibration.set()
             return
         self._collect()
         if self.releasing:
@@ -406,36 +499,52 @@ class Scheduler:
         ready = [doc for doc in self.order() if doc.pages]
         if now >= self.next_sample:
             self.memory = self.monitor.sample([s.worker.pid for s in self.slots])
-            self.next_sample = now + (1 if self.slots or self.pending else 5)
+            link = self.settings["simulation_link"]
+            self.memory["simulation_mib"] = self.monitor.simulation_mib() if link else None
+            free, own = self.memory["free_mib"], self.memory["worker_mib"]
+            if free is not None:
+                self.min_free_mib = free if self.min_free_mib is None else min(free, self.min_free_mib)
+            if self.slots and own is not None:
+                self.peak_worker_mib = max(self.peak_worker_mib or 0, own)
+            self.next_sample = now + (1 if self.slots or self.pending or link else 5)
         heavy = any(doc.heavy for doc in active) or bool(ready and ready[0].heavy)
         expansion = now >= self.serial_until and self.settings["max_workers"] > 1
         strategy = self.settings["strategy"]
         decision = self.policy.decide(
             self.memory, now=now, workers=len(self.slots), backlog=len(ready), active=len(active),
-            strategy=strategy,
+            strategy=strategy, simulation_link=self.settings["simulation_link"],
             heavy=heavy, reserve_mib=self.settings["reserve_mib"], max_workers=self.settings["max_workers"],
             shared_verified=expansion and self.profile.get("shared", False),
             dual_verified=expansion and self.profile.get("dual", False),
             primary_peak_mib=self.profile.get("primary_peak_mib", 10752),
             secondary_peak_mib=self.profile.get("secondary_peak_mib", 12288))
         self.reason = "队列已暂停" if self.paused else decision.reason
+        if self.prewarm == "queued" and (self.pending or strategy == "simulation"):
+            self.prewarm = "cancelled"
+        if self.prewarm == "running" and (strategy == "simulation" or now - self.slots[0].last_used > 240):
+            self._retire(self.slots[0], failure=None if strategy == "simulation" else "timeout", force=True)
+            return
         if len(self.slots) > decision.limit:
             # Either instance can finish first. Reclaim an idle one before interrupting work.
             spare = next((s for s in reversed(self.slots) if not s.active), None)
             if spare or decision.emergency:
                 self._retire(spare or self.slots[-1], force=decision.emergency)
                 return
+        if self.prewarm == "running":
+            return
+        if self.prewarm == "queued" and not self.paused and decision.limit and not decision.hold:
+            if self.slots:
+                self._retire(self.slots[0])
+            else:
+                self._start_prewarm()
+            return
         for slot in reversed(self.slots):
             idle = not slot.active and (self.paused or (not self.pending and not self.jobs.preparing))
-            ttl = self.settings["idle_seconds" if slot.number == 1 else "secondary_idle_seconds"]
-            if strategy == "low":
-                ttl = min(ttl, 30)
-            elif strategy == "simulation":
-                ttl = 0
+            ttl = self._idle_limit() if slot.number == 1 else self.settings["secondary_idle_seconds"]
             if idle and now - slot.last_used >= ttl:
                 self._retire(slot)
                 return
-        if self.paused or not ready or not decision.limit or len(active) >= 2:
+        if self.paused or not ready or decision.hold or not decision.limit or len(active) >= 2:
             return
         if active and (heavy or not all(s.warm for s in self.slots)):
             self.reason = self.reason or ("复杂文档独占" if heavy else "正在加载模型")
@@ -469,7 +578,9 @@ class Scheduler:
                         logging.exception("GPU 调度器异常")
                         self.reason = "调度异常，已暂停"
                         self.paused = True
-                    self.changed.wait(0.1 if any(s.active for s in self.slots) else 1)
+                    active = [d for s in self.slots for d in s.active.values()]
+                    quick = any(d.pages <= 3 or time.monotonic() - d.started < 2 for d in active)
+                    self.changed.wait(.025 if quick else .1 if active or self.prewarm == "running" else 1)
             finally:
                 while self.slots:
                     self._retire(self.slots[-1], force=True)

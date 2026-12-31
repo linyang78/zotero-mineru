@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from gpu_policy import Monitor, Policy
@@ -28,6 +29,48 @@ class PolicyTests(unittest.TestCase):
             decision = self.policy.decide(memory(), now=now, workers=1, backlog=50)
             self.assertEqual(decision.limit, 1)
             self.assertFalse(decision.shared)
+
+    def test_simulation_pressure_and_stable_recovery(self):
+        def sim(now, amount, **kwargs):
+            return self.decide(now, dict(memory(), simulation_mib=amount), simulation_link=True, **kwargs)
+        self.assertEqual(sim(0, 0).limit, 1)
+        self.assertFalse(self.policy.simulation_active)
+        self.assertFalse(sim(1, 1300).emergency)
+        self.assertTrue(self.policy.simulation_active)
+        self.assertFalse(sim(2, 0).emergency)
+        self.assertTrue(self.policy.simulation_active)
+        self.assertFalse(sim(4, 2200).emergency)
+        self.assertTrue(sim(6, 2300).emergency)
+        self.assertEqual(sim(9, 2300, workers=0).limit, 0)
+        self.assertEqual(sim(38, 0, workers=0).limit, 0)
+        self.assertEqual(sim(40, 0, workers=0).limit, 1)
+        self.assertFalse(self.policy.simulation_active)
+
+    def test_faster_polling_does_not_duplicate_telemetry(self):
+        for i in range(200):
+            self.decide(i / 40)
+        self.assertLessEqual(len(self.policy._samples), 4)
+        self.assertFalse(self.decide(5, memory(17400)).shared)
+        self.assertEqual(self.decide(5.1, memory(17400)).limit, 1)
+
+    def test_only_matching_gpu_memory_is_counted(self):
+        import psutil
+
+        processes = [SimpleNamespace(pid=i, info={"name":name}) for i, name in enumerate(
+            ("MATLAB.exe", "ANSYSEDT.EXE", "unrelated.exe", "maxwell3d.exe", None))]
+        monitor = Monitor.__new__(Monitor)
+        with patch("psutil.process_iter", return_value=processes), patch.object(
+                monitor, "_dedicated", return_value=1536) as measure:
+            self.assertEqual(monitor.simulation_mib(), 1536)
+            measure.assert_called_once_with({0, 1, 3}, partial=True)
+        with patch("psutil.process_iter", side_effect=psutil.AccessDenied):
+            self.assertIsNone(monitor.simulation_mib())
+
+    def test_disable_link_preserves_emergency_limits(self):
+        self.decide(0, dict(memory(), simulation_mib=2048), simulation_link=True)
+        self.assertTrue(self.policy.simulation_active)
+        self.assertEqual(self.decide(1, memory(2048), simulation_link=False).limit, 0)
+        self.assertFalse(self.policy.simulation_active)
 
     def test_fast_never_bypasses_warmup_calibration_or_memory_checks(self):
         self.assertEqual(self.decide(0, strategy="fast", backlog=1).limit, 1)

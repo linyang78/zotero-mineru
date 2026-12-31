@@ -47,7 +47,9 @@ class PageRequest(BaseModel):
 
 class Control(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["pause", "resume", "release", "configure", "calibrate", "cancel_calibration"]
+    action: Literal["pause", "resume", "release", "configure", "calibrate", "cancel_calibration", "prewarm"]
+    simulation_link: bool | None = None
+    adaptive_idle: bool | None = None
     strategy: Literal["balanced", "fast", "low", "simulation"] | None = None
     idle_seconds: int | None = None
     secondary_idle_seconds: int | None = None
@@ -86,13 +88,16 @@ def create_app(jobs, token, gpu, *, install_id=None):
     def calibrating():
         return jobs.scheduler.calibration == "running"
 
+    def gpu_busy():
+        return calibrating() or jobs.scheduler.prewarm in ("queued", "running")
+
     async def check_idle():
         nonlocal last_active
         while True:
             await asyncio.sleep(IDLE_CHECK_SECONDS)
             with jobs.lock:
                 limit = jobs.scheduler.settings.get("service_idle_seconds", 0)
-                if not limit or count_clients() or calibrating() or any(counts().values()):
+                if not limit or count_clients() or gpu_busy() or any(counts().values()):
                     last_active = monotonic()
                 elif not jobs.stopping and monotonic() - last_active >= limit:
                     request_exit()
@@ -155,7 +160,7 @@ def create_app(jobs, token, gpu, *, install_id=None):
                     "cloud": {"configured": cloud.configured(), "model": "vlm", "token_setup": True,
                               "queued": remote["queued"], "running": remote["running"]},
                     "build": BUILD, "started_at": started, "queue": queue,
-                    "idle": not jobs.stopping and not calibrating() and not any(queue.values()),
+                    "idle": not jobs.stopping and not gpu_busy() and not any(queue.values()),
                     "scheduler": jobs.scheduler.status()}
 
     @app.post("/heartbeat", dependencies=[Depends(auth)])
@@ -265,7 +270,7 @@ def create_app(jobs, token, gpu, *, install_id=None):
         with jobs.lock:
             if request.query_params.get("install_id", install_id) != install_id:
                 raise HTTPException(409, "服务安装标识不匹配。")
-            if count_clients() or calibrating() or any(counts().values()):
+            if count_clients() or gpu_busy() or any(counts().values()):
                 raise HTTPException(409, "仍有活动客户端或任务，完成后再停止服务。")
             request_exit()
         return {"status": "stopping"}

@@ -28,6 +28,20 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '等待预热': 'Waiting for warm-up',
+  '正在预热': 'Warming up',
+  '检测到仿真显存占用，暂停调度': 'Simulation VRAM use detected. Scheduling paused',
+  '等待仿真显存稳定': 'Waiting for simulation VRAM usage to stabilize',
+  '仿真让出': 'Yielding to simulation',
+  '预热需要本地 GPU 服务 2.2.0 或以上版本。': 'Warm-up requires GPU service 2.2.0 or later.',
+  '请在本地队列空闲且未暂停时预热。': 'Warm up when the local queue is empty and not paused.',
+  '仿真优先时不保留预热模型。': 'Simulation first does not keep a warm model.',
+  '仿真联动期间暂不支持校准。': 'Calibration unavailable while the simulation link is active.',
+  '仿真优先，检测到外部显存需求增长': 'Simulation first. External VRAM demand is increasing',
+  '显存正在释放，请等工作进程退出。': 'Releasing VRAM. Wait for workers to exit.',
+  '空闲': 'Idle',
+  '识别中': 'Parsing',
+  '加载中': 'Loading',
   '公式区域仅支持单页本地 GPU 识别。': 'Select a region on one page for local GPU parsing.',
   '请选择有效的公式区域。': 'Select a valid equation region.',
   '公式区域过小，请扩大选区。': 'The region is too small. Select a larger area.',

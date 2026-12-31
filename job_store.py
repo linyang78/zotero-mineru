@@ -15,10 +15,10 @@ def _valid_state(key, state):
             or state.get("status") not in ("queued", "running", "done", "error")
             or not isinstance(state.get("path"), str) or "\0" in state["path"]):
         return False
-    for field in ("force", "cancel_requested", "cancelled", "pinned", "review_required", "poll_only", "cached"):
+    for field in ("force", "cancel_requested", "cancelled", "pinned", "review_required", "poll_only", "cached", "cold"):
         if type(state.get(field, False)) is not bool:
             return False
-    for field in ("updated_at", "pages", "seconds", "estimate_seconds"):
+    for field in ("updated_at", "pages", "seconds", "estimate_seconds", "wait_seconds"):
         value = state.get(field, 0)
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
             return False

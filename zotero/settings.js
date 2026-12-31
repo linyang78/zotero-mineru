@@ -38,6 +38,12 @@ async function saveServiceSettings(route, body) {
   return xhr.response;
 }
 
+function supportsGPUControls(s) {
+  return typeof s?.server_version === 'string' && /^\d+\.\d+\.\d+$/.test(s.server_version)
+    && Services.vc.compare(s.server_version, '2.2.0') >= 0 && typeof s.prewarm === 'string'
+    && typeof s.simulation_link === 'boolean' && typeof s.adaptive_idle === 'boolean';
+}
+
 // Only fixed labels, validated version numbers and bounded counts can reach the clipboard.
 function serviceSummary(info, offline = false) {
   const version = value => typeof value === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(value) ? value : '';
@@ -76,6 +82,9 @@ function serviceSummary(info, offline = false) {
     const label = tr('公式框选', 'Equation regions');
     if (supported('2.1.0') && info.api_version === 1) available.push(label);
     else missing.push(label + ' ≥ 2.1.0');
+    const gpu = tr('GPU 预热与仿真联动', 'GPU prewarm and simulation link');
+    if (supportsGPUControls(scheduler) && info.api_version === 1) available.push(gpu);
+    else missing.push(gpu + ' ≥ 2.2.0');
   }
   const capabilities = tr('服务支持 · ', 'Service supports · ') + (available.join(' · ') || '—') +
     (missing.length ? '\n' + tr('尚不可用，最低服务版本 · ', 'Unavailable, minimum service versions · ') + missing.join(' · ') : '');

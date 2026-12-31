@@ -28,10 +28,11 @@ class SchedulerPanel:
         self.title = ttk.Label(top, foreground="#176856")
         self.title.pack(side="left")
         self.settings = ttk.Button(top, command=self.configure)
+        self.prewarm = ttk.Button(top, command=self.start_prewarm)
         self.release = ttk.Button(top, command=lambda: self.fetch("release"))
         self.pause = ttk.Button(top, command=lambda: self.fetch(
             "resume" if self.state["paused"] else "pause"))
-        self.buttons = (self.settings, self.release, self.pause)
+        self.buttons = (self.settings, self.release, self.pause, self.prewarm)
         for button in self.buttons:
             button.pack(side="right", padx=(6, 0))
             button.state(["disabled"])
@@ -49,6 +50,7 @@ class SchedulerPanel:
     def refresh_language(self):
         t = self.language
         self.settings.config(text=t("调度设置…", "Scheduler settings…"))
+        self.prewarm.config(text=t("预热…", "Prewarm…"))
         self.release.config(text=t("立即让出 GPU", "Release GPU now"))
         if self.last:
             self.update(*self.last)
@@ -57,6 +59,14 @@ class SchedulerPanel:
             self.pause.config(text=t("暂停队列", "Pause queue"))
         if self.action:
             self.show_pending()
+
+    def start_prewarm(self):
+        t = self.language
+        if messagebox.askokcancel(t("预热模型", "Prewarm model"),
+                t("使用一页合成文档加载本地模型？预热会占用显存，可点“立即让出 GPU”中止。",
+                  "Load the local model using a synthetic page? This uses GPU memory. Release the GPU to cancel."),
+                parent=self.root):
+            self.fetch("prewarm")
 
     def show_pending(self):
         t = self.language
@@ -120,6 +130,10 @@ class SchedulerPanel:
             return
         for button in self.buttons:
             button.state(["!disabled" if state else "disabled"])
+        if ("prewarm" not in state or state["prewarm"] in ("queued", "running", "ready") or state.get("paused")
+                or state.get("simulation_active") or state.get("calibration") == "running"
+                or state.get("strategy") == "simulation" or not info.get("idle")):
+            self.prewarm.state(["disabled"])
         self.pause.config(text=t("继续识别", "Resume") if state.get("paused") else t("暂停队列", "Pause queue"))
         if not state:
             self.title.config(text=t("调度不可用", "Scheduler unavailable") if error
@@ -146,6 +160,8 @@ class SchedulerPanel:
                 values += [f"MinerU {owned/1024:.1f} GiB", t("其他约", "Other apps ≈") + f" {max(0, total-free-owned)/1024:.1f} GiB"]
             if memory.get("utilization") is not None:
                 values.append(t("GPU 利用率", "GPU usage") + f' {memory["utilization"]}%')
+            if memory.get("peak_worker_mib") is not None:
+                values.append(t("峰值", "Peak") + f' {memory["peak_worker_mib"]/1024:.1f} GiB')
             self.memory.config(text="    ·    ".join(values))
         else:
             self.meter.config(value=0)
@@ -170,6 +186,12 @@ class SchedulerPanel:
         self.service.config(text="    ·    ".join(summary))
         lines = [t("准备 {preparing}    排队 {queued}    运行 {running}",
                    "Preparing {preparing}    Queued {queued}    Running {running}").format(**queue)]
+        if state.get("prewarm") in ("queued", "running", "ready", "cancelled", "failed"):
+            label = {"queued":t("等待", "waiting"), "running":t("进行中", "running"), "ready":t("就绪", "ready"),
+                     "cancelled":t("已取消", "canceled"), "failed":t("失败", "failed")}[state["prewarm"]]
+            lines.append(t("预热 ", "Prewarm ") + label)
+        if state.get("adaptive_idle") and state.get("effective_idle_seconds") is not None:
+            lines.append(t("当前保温 ", "Idle limit ") + str(state["effective_idle_seconds"]) + t(" 秒", " s"))
         if remote:
             key = t("已配置", "configured") if remote.get("configured") else t("未配置", "not set")
             lines.append(t("其中云端 {} 份 · Token {}", "Cloud jobs {} · Token {}").format(
@@ -210,6 +232,7 @@ class SchedulerPanel:
 
         strategies = ("balanced", "fast", "low", "simulation")
         row = len(fields)
+        strategy = None
         if self.state.get("strategy") in strategies:
             ttk.Label(box, text=t("资源策略", "Resource strategy")).grid(row=row, column=0, sticky="w")
             strategy = ttk.Combobox(box, state="readonly", width=19,
@@ -218,6 +241,17 @@ class SchedulerPanel:
             strategy.current(strategies.index(self.state["strategy"]))
             strategy.grid(row=row, column=1, columnspan=2)
             row += 1
+        switches = {}
+        for name, label in [
+            ("adaptive_idle", t("根据任务间隔缩短空闲保温时间", "Shorten the idle timeout based on recent jobs")),
+            ("simulation_link", t("为正在使用显存的 Maxwell / MATLAB 让出 GPU",
+                                  "Yield to Maxwell / MATLAB GPU workloads")),
+        ]:
+            if name in self.state:
+                switches[name] = tk.BooleanVar(win, self.state[name])
+                ttk.Checkbutton(box, text=label, variable=switches[name]).grid(
+                    row=row, column=0, columnspan=3, sticky="w", pady=4)
+                row += 1
 
         def save():
             options = {}
@@ -234,8 +268,9 @@ class SchedulerPanel:
                     messagebox.showerror(t("参数无效", "Invalid setting"),
                         t("请选择 0 或至少 300 秒。", "Choose 0 or at least 300 seconds."), parent=win)
                     return
-            if row > len(fields):
+            if strategy is not None:
                 options["strategy"] = strategies[strategy.current()]
+            options.update({key: var.get() for key, var in switches.items()})
             win.destroy()
             self.fetch("configure", **options)
 

@@ -22,7 +22,11 @@ function showTaskCenter(window) {
         #mineru-tasks :is(button,select) { padding:5px 9px; border-radius:5px; font:inherit; }
         #mineru-tasks select { padding-inline-end:26px; }
         #mineru-tasks p { margin:8px 0; line-height:1.5; overflow-wrap:anywhere; }
-        #mt-stats { font-variant-numeric:tabular-nums; font-weight:600; }
+        #mt-stats { display:flex; flex-wrap:wrap; gap:6px 18px; padding:10px 12px; background:color-mix(in srgb,CanvasText 5%,transparent); border-radius:6px; font-variant-numeric:tabular-nums; }
+        #mt-stats span:first-child { font-weight:600; }
+        #mt-readiness, #mt-calibration, #mt-timing, #mt-tuning details { font-size:13px; }
+        #mt-tuning summary { cursor:pointer; }
+        #mt-tuning label { display:flex; gap:5px; align-items:center; }
         #mt-history, #mt-files { max-height:44vh; overflow:auto; }
         #mt-files { max-height:14vh; margin-bottom:8px; }
         #mt-files label { display:block; padding:4px; overflow-wrap:anywhere; }
@@ -30,8 +34,9 @@ function showTaskCenter(window) {
         #mt-history th { position:sticky; top:0; background:Canvas; white-space:nowrap; }
         #mt-history :is(th,td) { padding:8px; border-bottom:1px solid color-mix(in srgb, CanvasText 14%, transparent); text-align:start; }
         #mt-history td { vertical-align:top; overflow-wrap:anywhere; line-height:1.45; }
-        #mt-history td:first-child { width:29%; }
-        #mt-history td:nth-child(2) { width:25%; }
+        #mt-history td:first-child { width:23%; }
+        #mt-history td:nth-child(2) { width:20%; }
+        #mt-history td:nth-child(n+3):nth-child(-n+7) { white-space:nowrap; font-variant-numeric:tabular-nums; }
         #mt-history td:last-child { min-width:100px; text-align:end; }
         #mt-history button { margin:2px; }
         #mt-history small { display:block; opacity:.8; }
@@ -69,6 +74,19 @@ function showTaskCenter(window) {
           <button id="mt-calibrate" data-en="Calibrate GPU…">校准 GPU…</button>
           <button id="mt-cancel_calibration" data-en="Cancel calibration">取消校准</button>
         </div>
+        <div id="mt-tuning" hidden="hidden">
+          <div class="mt-row">
+            <button id="mt-prewarm" data-en="Warm up GPU…">预热 GPU…</button>
+            <label><input id="mt-adaptive" type="checkbox"/><span data-en="Adaptive idle timeout">自适应保温</span></label>
+            <label><input id="mt-simulation" type="checkbox"/><span data-en="Simulation link">仿真联动</span></label>
+          </div>
+          <p id="mt-readiness"></p>
+          <details>
+            <summary data-en="How warm-up and simulation controls work">预热、保温与仿真联动说明</summary>
+            <p data-en="Warm up with an empty, unpaused local queue. Simulation first does not keep models warm. Adaptive timeout can shorten the configured idle limit.">仅在本地队列空闲且未暂停时预热。“仿真优先”策略不保留预热模型。自适应保温可缩短已设置的空闲时限。</p>
+            <p data-en="Simulation link checks Maxwell and MATLAB memory use, holds new jobs under pressure and yields the GPU if demand persists. It respects manual pauses and never stops other applications.">仿真联动会监测 Maxwell 和 MATLAB 的显存占用，出现压力时先停止分派新任务，持续占用时让出 GPU。它保留手动暂停状态，不会停止其他程序。</p>
+          </details>
+        </div>
         <p id="mt-calibration"></p>
       </div>
       <p id="mt-status" role="status" data-en="Loading tasks…">正在读取任务…</p>
@@ -78,12 +96,16 @@ function showTaskCenter(window) {
             <th scope="col" data-en="Document / updated">文档与更新时间</th>
             <th scope="col" data-en="Status / queue">状态与排队位置</th>
             <th scope="col" data-en="Pages">页数</th>
-            <th scope="col" data-en="Time / speed">用时与速度</th>
+            <th scope="col" data-en="Wait">等待</th>
+            <th scope="col" data-en="Estimate">预估</th>
+            <th scope="col" data-en="Actual">实耗</th>
+            <th scope="col" data-en="Speed">实测速度</th>
             <th scope="col" data-en="Actions">操作</th>
           </tr></thead>
           <tbody id="mt-jobs"></tbody>
         </table>
       </div>
+      <p id="mt-timing" data-en="Estimates exclude waiting and model loading. Cold runs include loading. Cloud time includes transfer. Cached results have no processing speed.">预估不含排队和模型加载。冷启动实耗包含加载，云端实耗包含传输。缓存命中不计识别速度。</p>
       <p data-en="Showing active jobs and up to 200 recent results across clients. To link a finished result, select the original Zotero item and run the same parsing command. The service reuses cached results.">显示所有客户端的进行中任务和最近 200 条结果。若已完成的结果尚未关联，请选中 Zotero 原条目再次执行同一识别命令，服务会复用缓存。</p>
     </dialog>`).firstElementChild;
   const get = id => dialog.querySelector('#mt-' + id);
@@ -93,7 +115,7 @@ function showTaskCenter(window) {
     return node;
   };
   const duration = seconds => Number.isFinite(seconds) && seconds >= 0
-    ? Math.ceil(seconds) + tr(' 秒', ' s') : '—';
+    ? (seconds > 0 && seconds < .01 ? '<0.01' : Number(seconds.toFixed(2))) + tr(' 秒', ' s') : '—';
   const states = {
     queued: tr('排队中', 'Queued'), running: tr('识别中', 'Parsing'),
     done: tr('已完成', 'Done'), error: tr('失败', 'Failed')
@@ -120,11 +142,18 @@ function showTaskCenter(window) {
     if (job.wait_reason || job.error) state.append(element('small', serviceText(job.error || job.wait_reason)));
     if (job.review_required) state.append(element('small', tr('云端结果不明，请先在官网核对。', 'Unconfirmed. Check the provider before retrying.')));
     if (job.error || job.review_required) state.dataset.error = 'true';
-    const time = element('td', job.cached ? '—' : job.seconds != null ? duration(job.seconds) :
-      job.estimate_seconds ? tr('预计 ', 'Est. ') + duration(job.estimate_seconds) : '—');
-    if (!job.cached && Number.isFinite(job.speed)) time.append(element('small', job.speed.toFixed(2) + tr(' 页/秒', ' pages/s')));
+    if (!job.cached && !cloud && typeof job.cold === 'boolean') {
+      state.append(element('small', job.cold ? tr('冷启动', 'Cold start') : tr('热识别', 'Warm run')));
+    }
+    const timing = seconds => element('td', job.cached ? '—' : duration(seconds));
+    const speed = element('td', '—');
+    if (!job.cached && job.status === 'done' && Number.isFinite(job.seconds) && job.seconds > 0 && Number.isInteger(job.pages) && job.pages > 0) {
+      speed.textContent = (job.seconds / job.pages).toFixed(2) + tr(' 秒/页', ' s/page');
+      if (Number.isFinite(job.speed)) speed.append(element('small', job.speed.toFixed(2) + tr(' 页/秒', ' pages/s')));
+    }
     const actions = element('td');
-    row.append(file, state, element('td', job.pages || '—'), time, actions);
+    row.append(file, state, element('td', job.pages || '—'), timing(job.wait_seconds),
+      timing(job.estimate_seconds), timing(job.seconds), speed, actions);
     const supported = typeof job.id === 'string' && /^[\w-]+$/.test(job.id)
       && ['local','cloud'].includes(job.provider) && !(lite && !cloud);
     if (!supported) return row;
@@ -162,23 +191,59 @@ function showTaskCenter(window) {
     return row;
   }
 
+  function tuning(health, jobs) {
+    const s = health.scheduler;
+    const available = !lite && supportsGPUControls(s);
+    get('tuning').hidden = !available;
+    if (!available) return;
+    const warm = {
+      idle:tr('未预热', 'Idle'), queued:tr('等待预热', 'Queued'), running:tr('预热中', 'Warming up'),
+      ready:tr('已就绪', 'Ready'), failed:tr('预热失败', 'Failed'), cancelled:tr('已取消', 'Canceled')
+    };
+    const localActive = jobs.some(job => job.provider !== 'cloud' && ['queued','running'].includes(job.status));
+    get('prewarm').disabled = localActive || health.queue?.preparing > 0 || s.paused || s.simulation_active || s.strategy === 'simulation'
+      || s.calibration === 'running' || ['queued','running','ready'].includes(s.prewarm) || s.mode === '释放中';
+    get('simulation').disabled = get('adaptive').disabled = s.calibration === 'running';
+    get('simulation').checked = s.simulation_link;
+    get('adaptive').checked = s.adaptive_idle;
+    const details = [tr('手动预热 · ', 'Manual warm-up · ') + (warm[s.prewarm] || '—')];
+    for (const worker of s.workers || []) details.push(tr('实例 ', 'Worker ') + worker.slot + ' · ' + serviceText(worker.state));
+    if (Number.isFinite(s.effective_idle_seconds)) {
+      details.push(tr('当前卸载时限 ', 'Effective timeout ') + duration(s.effective_idle_seconds));
+    }
+    if (s.simulation_link) {
+      details.push(s.simulation_active ? tr('仿真优先，暂停新任务', 'Yielding to simulation') : tr('监测仿真负载', 'Monitoring simulations'));
+      details.push(Number.isFinite(s.memory?.simulation_mib) ? tr('仿真占用 ', 'Simulation VRAM ') + s.memory.simulation_mib + ' MiB'
+        : tr('无法确认仿真显存占用', 'Simulation VRAM unavailable'));
+    }
+    get('readiness').textContent = details.join(' · ');
+  }
+
   function paint(health, jobs) {
     const s = health.scheduler, mem = s.memory;
     lite = health.engine === 'cloud';
     get('version').textContent = 'XPI ' + COMPONENT_VERSION + tr(' · 服务 ', ' · Service ') + s.server_version;
     get('gpu').hidden = lite;
+    tuning(health, jobs);
     scanButtons();
-    const stats = [tr('任务 ', 'Tasks ') + jobs.length, serviceText(s.mode)];
+    const stats = [serviceText(s.mode)];
+    const queue = health.queue;
+    if (queue) stats.push(tr('准备 / 排队 / 运行 ', 'Preparing / queued / running ') +
+      [queue.preparing,queue.queued,queue.running].join(' / '));
     if (!lite) {
-      if (Number.isFinite(mem?.free_mib)) stats.push(tr('空闲显存 ', 'Free VRAM ') + mem.free_mib + ' / ' + mem.total_mib + ' MiB');
-      if (Number.isFinite(mem?.worker_mib)) stats.push(tr('推理占用 ', 'Worker ') + mem.worker_mib + ' MiB');
       stats.push(tr('本地队列剩余约 ', 'Local time left ≈ ') + duration(s.remaining_seconds));
+      if (Number.isFinite(mem?.free_mib)) stats.push(tr('空闲显存 ', 'Free VRAM ') + mem.free_mib +
+        (Number.isFinite(mem.total_mib) ? ' / ' + mem.total_mib : '') + ' MiB');
+      if (Number.isFinite(mem?.worker_mib)) stats.push(tr('推理占用 ', 'Worker ') + mem.worker_mib + ' MiB');
+      if (Number.isFinite(mem?.peak_worker_mib)) stats.push(tr('本次服务推理峰值 ', 'Session worker peak ') + mem.peak_worker_mib + ' MiB');
+      if (Number.isFinite(mem?.min_free_mib)) stats.push(tr('本次最低空闲 ', 'Session minimum free ') + mem.min_free_mib + ' MiB');
       if (s.reason) stats.push(serviceText(s.reason));
       get('strategy').value = s.strategy;
       get('pause').disabled = s.paused;
       get('resume').disabled = !s.paused;
       const calibrating = s.calibration === 'running';
       get('calibrate').hidden = calibrating;
+      get('calibrate').disabled = !!s.simulation_active || ['queued','running'].includes(s.prewarm);
       get('cancel_calibration').hidden = !calibrating;
       const calibration = {
         running: tr('校准中', 'Calibrating'), complete: tr('校准完成', 'Calibration complete'),
@@ -187,7 +252,7 @@ function showTaskCenter(window) {
       const modes = s.verified_modes?.join(', ') || tr('仅串行', 'Serial only');
       get('calibration').textContent = [calibration[s.calibration], tr('已验证并发模式 ', 'Verified modes ') + modes].filter(Boolean).join(' · ');
     }
-    get('stats').textContent = stats.join(' · ');
+    get('stats').replaceChildren(...stats.filter(Boolean).map(value => element('span',value)));
     const focused = window.document.activeElement?.dataset;
     get('jobs').replaceChildren(...jobs.map(showJob));
     if (focused?.job) [...get('jobs').querySelectorAll('button')].find(b =>
@@ -206,7 +271,9 @@ function showTaskCenter(window) {
       if (!dialog.open) return;
       paint(health, jobs);
       status(route ? tr('已提交操作。', 'Action submitted.') : jobs.length ? '' : tr('暂无任务。', 'No tasks yet.'));
-      if (busy || jobs.some(j => ['queued','running'].includes(j.status)) || health.scheduler.calibration === 'running') {
+      const scheduler = health.scheduler;
+      if (busy || jobs.some(j => ['queued','running'].includes(j.status)) || scheduler.calibration === 'running' ||
+          (!lite && (scheduler.simulation_active || scheduler.workers?.length || ['queued','running'].includes(scheduler.prewarm)))) {
         timer = window.setTimeout(() => refresh(), 2500);
       }
     }
@@ -274,6 +341,19 @@ function showTaskCenter(window) {
     };
   }
   get('strategy').onchange = () => refresh('/control', { action:'configure', strategy:get('strategy').value });
+  get('prewarm').onclick = () => {
+    if (updating || get('tuning').hidden || !window.confirm(tr(
+      '在本机用合成页预热模型？预热会占用显存。点击“释放 GPU 并暂停”可中止。',
+      'Warm up locally with a synthetic page? This uses VRAM. Release GPU and pause to stop.'))) return;
+    refresh('/control', { action:'prewarm' });
+  };
+  for (const [id, key] of [['simulation','simulation_link'],['adaptive','adaptive_idle']]) {
+    const input = get(id);
+    input.onchange = () => {
+      if (updating || get('tuning').hidden) { input.checked = !input.checked; return; }
+      refresh('/control', { action:'configure', [key]:input.checked });
+    };
+  }
   get('refresh').onclick = () => refresh();
   get('close').onclick = () => dialog.close();
   dialog.onkeydown = event => { if (event.key === 'Escape') dialog.close(); };

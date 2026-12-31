@@ -225,6 +225,12 @@ async function qaDiagnostics(get, check, waitFor) {
     check(copied.includes('Task Center') && !copied.includes('Task Center ≥') && copied.includes('Page parsing ≥')
       && !copied.includes(secret) && get('upgrade').textContent.includes('Managed install'),
       'DX04', '提示旧托管服务需更新才能局部识别');
+    check(copied.includes('GPU prewarm and simulation link ≥ 2.2.0'), 'DX09', '旧版本列明 GPU 联动版本门槛');
+    Object.assign(info.scheduler, { server_version:'2.2.0', prewarm:'idle', simulation_link:false, adaptive_idle:false });
+    await refresh();
+    get('copy-diagnostics').click();
+    check(copied.includes('GPU prewarm and simulation link') && !copied.includes('≥') && !get('upgrade').textContent,
+      'DX10', '当前本地服务正确识别 GPU 联动能力');
     info.scheduler.server_version = '1.15.0';
     Object.assign(info, { engine:'cloud', edition:'cloud', caj:true });
     await refresh();

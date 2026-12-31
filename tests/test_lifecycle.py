@@ -51,6 +51,23 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.api.post("/stop?install_id="+"a"*32).status_code, 200)
         self.assertEqual(post(beat).status_code, 503)
 
+    def test_prewarm_is_protected_and_counts_as_active_work(self):
+        self.assertEqual(self.api.post('/control', json={'action':'prewarm'}).status_code, 401)
+        self.api.headers["Authorization"] = "Bearer test"
+        scheduler = self.jobs.scheduler
+        with patch.object(scheduler, 'control') as control:
+            self.assertEqual(self.api.post('/control', json={'action':'prewarm'}).status_code, 200)
+            control.assert_called_once_with('prewarm', {})
+            response = self.api.post('/control', json={'action':'configure', 'simulation_link':True, 'adaptive_idle':False})
+            self.assertEqual(response.status_code, 200)
+            control.assert_called_with('configure', {'simulation_link':True, 'adaptive_idle':False})
+            self.assertEqual(self.api.post('/control', json={'action':'configure', 'adaptive_idle':1}).status_code, 422)
+        for stage in ('queued', 'running'):
+            with patch.object(scheduler, 'prewarm', stage, create=True):
+                self.assertFalse(self.api.get('/health').json()['idle'])
+                self.assertEqual(self.api.post('/stop').status_code, 409)
+                self.assertFalse(self.app.state.server.should_exit)
+
     def test_idle_exit_waits_for_preparation_local_cloud_and_active_client(self):
         self.api.headers["Authorization"] = "Bearer test"
         def configure(seconds):
