@@ -112,22 +112,10 @@ async function qaComponents(get, w, check, waitFor) {
       'P16', '从轻量版增装本地版保留输出并预检显卡');
     check(componentPlan({ ...options, action: 'install', plan: 'cloud' }, current).blocked,
       'P17', '不允许以轻量版覆盖托管本地版');
-    if (COMPONENT_VERSION === '2.6.1') {
-      const retired = { ...current, serviceVersion:'3.0.0', active:{ ...current.active, serviceVersion:'3.0.0' } };
-      const preview = componentPlan(options, retired);
-      check(!preview.blocked && !preview.reuseOnly && preview.text.includes('已撤回') && preview.text.includes('2.6.1')
-        && preview.text.includes('可撤销'), 'P18', '明确预览已撤回托管服务的更新及撤销说明');
-      check(componentPlan({ ...options, action:'repair' }, retired).blocked &&
-        componentPlan({ ...options, action:'install' }, { ...retired, upgrade:true }).blocked,
-        'P19', '修复和增装均不能降级服务');
-      check(['3.0.1','2.6.2'].every(serviceVersion => componentPlan(options,
-        { ...retired, serviceVersion, active:{ ...retired.active, serviceVersion } }).blocked),
-        'P20', '不放行其他较高版本');
-      check(componentPlan(options, { ...retired, active:{} }).blocked &&
-        componentPlan(options, { ...retired, health:{api_version:1,idle:false} }).blocked &&
-        componentPlan(options, { ...retired, health:{api_version:1,idle:true,clients:1} }).blocked,
-        'P21', '托管更新仍然拒绝外部服务、忙碌服务和活动客户端');
-    }
+    const newer = { ...current, serviceVersion:'99.0.0', active:{ ...current.active, serviceVersion:'99.0.0' } };
+    check(componentPlan(options, newer).blocked && componentPlan({ ...options, action:'repair' }, newer).blocked &&
+      componentPlan({ ...options, action:'install' }, { ...newer, upgrade:true }).blocked,
+      'P18', '更新、修复和增装均不能降级服务');
   }
   finally {
     ({ request, nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
@@ -247,7 +235,7 @@ async function qaDiagnostics(get, check, waitFor) {
     get('copy-diagnostics').click();
     check(copied.includes('GPU prewarm and adaptive idle') && copied.includes('2.6.1') && get('upgrade').textContent,
       'DX10', '支持预热的旧服务仍须更新才能按其他计算进程占用让出显存');
-    info.scheduler.server_version = '3.0.0';
+    info.scheduler.server_version = '99.0.0';
     check(serviceSummary(info).upgrade, 'DX11', '不能仅凭更高版本号推断支持其他计算进程监测');
     Object.assign(info.scheduler, { server_version:'2.6.1', external_compute:true });
     const current = serviceSummary(info);

@@ -483,15 +483,47 @@ async function qaFiles(window, root, check) {
     credentials = original.credentials;
     Zotero.Prefs.set('mineruLocal.language', 'en');
     const popup = window.document.createXULElement('menupopup');
-    Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {
-      skipGrouping:true, getContext:() => ({items:[changedSource]})
-    });
-    popup.dispatchEvent(new window.Event('popupshowing'));
-    const labels = [...popup.querySelectorAll('menuitem[label^="MinerU"]')].map(node => node.getAttribute('label'));
-    check(labels.length === 6 && labels.includes('MinerU: Export Documents…') && labels.every(text => !/\p{Script=Han}/u.test(text)) &&
-      labels.some(text => text.includes('Upload to Gemini Notebook')) &&
-      labels.some(text => text.includes('PDF and Markdown Workspace')), 'F66', '六个右键菜单按当前语言切换到英文');
+    const selected = [changedSource, parent];
+    function openMenu() {
+      Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {
+        skipGrouping:true, getContext:() => ({items:selected})
+      });
+      popup.dispatchEvent(new window.Event('popupshowing'));
+      return popup.querySelector('menu[label="MinerU"]');
+    }
+    const menu = openMenu();
+    check(menu && !menu.disabled && popup.querySelectorAll('menu[label="MinerU"]').length === 1 &&
+      !popup.querySelector('menuitem[label^="MinerU"]'), 'F71', '文库右键仅一个 MinerU 子菜单');
+    const sub = menu.querySelector('menupopup');
+    sub.dispatchEvent(new window.Event('popupshowing'));
+    const labels = [...sub.children].map(node => node.localName === 'menuseparator' ? '|' : node.getAttribute('label'));
+    check(labels.join() === ['Parse PDF / CAJ Locally (Skip Existing)', 'Parse PDF / CAJ in the Cloud…', '|',
+      'PDF and Markdown Workspace…', 'Export Markdown and Images…', 'Export Documents…', '|',
+      'Upload to Gemini Notebook…'].join(), 'F66', '英文子菜单按识别、工作区和导出、上传分组');
+    const handlers = {run,showWorkspace,showFormatExport};
+    const invocations = [];
+    try {
+      run = (owner, items, action) => invocations.push({owner,items,action});
+      showWorkspace = (owner, items) => run(owner,items,'workspace');
+      showFormatExport = (owner, items) => run(owner,items,'formats');
+      for (const button of sub.querySelectorAll('menuitem')) button.dispatchEvent(new window.Event('command'));
+      check(invocations.map(c=>c.action).join() === 'recognize,cloud,workspace,export,formats,notebook' &&
+        invocations.every(c=>c.owner===window && c.items===selected), 'F72','六项各触发一次，原窗口与多选项完整传递');
+    }
+    finally { ({run,showWorkspace,showFormatExport}=handlers); }
+    sub.dispatchEvent(new window.Event('popuphidden'));
     popup.dispatchEvent(new window.Event('popuphidden'));
+    selected.length = 0;
+    check(openMenu().disabled, 'F73', '无选中文献时禁用主入口');
+    popup.dispatchEvent(new window.Event('popuphidden'));
+    selected.push(changedSource);
+    const priorBusy = busy;
+    try {
+      busy = true;
+      check(openMenu().disabled, 'F74', '批次进行时禁用主入口');
+      popup.dispatchEvent(new window.Event('popuphidden'));
+    }
+    finally { busy = priorBusy; }
     window.confirm = text => { consent = text; return false; };
     request = () => { throw new Error('unexpected submission'); };
     await run(window, [changedSource], 'cloud');

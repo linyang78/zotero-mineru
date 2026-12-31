@@ -21,12 +21,24 @@ async function startup({ id }) {
   }
   menuID = Zotero.MenuManager.registerMenu({
     menuID: 'mineru-local-actions', pluginID: id, target: 'main/library/item',
-    menus: [command('MinerU 识别 PDF / CAJ（本地，跳过已有）', 'MinerU: Parse PDF / CAJ Locally (Skip Existing)', 'recognize'),
-            command('MinerU 导出 Markdown 和图片…', 'MinerU: Export Markdown and Images…', 'export'),
-            command('MinerU 上传到 Gemini Notebook…', 'MinerU: Upload to Gemini Notebook…', 'notebook'),
-            command('MinerU 官方云端识别 PDF / CAJ…', 'MinerU: Parse PDF / CAJ in the Cloud…', 'cloud'),
-            command('MinerU PDF 与 Markdown 对照…', 'MinerU: PDF and Markdown Workspace…', 'workspace'),
-            command('MinerU 多格式导出…','MinerU: Export Documents…','formats')]
+    menus: [{
+      menuType: 'submenu',
+      icon: 'chrome://zotero/skin/16/universal/document-accept.svg',
+      onShowing(_, { menuElem, setEnabled, items }) {
+        menuElem.setAttribute('label', 'MinerU');
+        setEnabled(!busy && items.length > 0);
+      },
+      menus: [
+        command('本地识别 PDF / CAJ（跳过已有）', 'Parse PDF / CAJ Locally (Skip Existing)', 'recognize'),
+        command('官方云端识别 PDF / CAJ…', 'Parse PDF / CAJ in the Cloud…', 'cloud'),
+        { menuType: 'separator' },
+        command('PDF 与 Markdown 对照…', 'PDF and Markdown Workspace…', 'workspace'),
+        command('导出 Markdown 和图片…', 'Export Markdown and Images…', 'export'),
+        command('多格式导出…', 'Export Documents…', 'formats'),
+        { menuType: 'separator' },
+        command('上传到 Gemini Notebook…', 'Upload to Gemini Notebook…', 'notebook')
+      ]
+    }]
   });
   Zotero.MinerULocal = { initPreferences };
   await Zotero.PreferencePanes.register({

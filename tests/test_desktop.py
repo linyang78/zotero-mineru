@@ -267,7 +267,7 @@ class SchedulerControlsTest(unittest.TestCase):
 
     def test_old_service_never_enables_old_monitoring(self):
         state = self.data["scheduler"]
-        state.update(server_version="3.0.0", simulation_link=False, adaptive_idle=True)
+        state.update(server_version="2.6.0", simulation_link=False, adaptive_idle=True)
         state["memory"]["simulation_mib"] = 1234
         self.panel.language.code = "en"
         for old_enabled in (False, True):

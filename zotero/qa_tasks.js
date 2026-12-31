@@ -177,7 +177,7 @@ async function qaTasks(window, root, check) {
     check(get('readiness').textContent.includes('unavailable') && get('strategy').options[3].textContent==='VRAM first'
       && get('simulation').parentNode.textContent.includes('Yield VRAM to other local models'), 'T28',
       '无法归属的计算显存不显示为零或其他应用占用');
-    s.server_version = '3.0.0';
+    s.server_version = '2.6.0';
     delete s.external_compute;
     s.memory.simulation_mib = 9999;
     await click(get('refresh'));

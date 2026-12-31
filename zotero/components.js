@@ -148,15 +148,9 @@ function componentPlan(options, info) {
           && (!info.serviceVersion || Services.vc.compare(info.serviceVersion, '1.7.0') >= 0);
         if (api !== undefined) lines.push('API ' + api);
         if (compatible && info.serviceOK) lines.push(info.lite ? tr('轻量云端版', 'Cloud only') : tr('本地版', 'Local edition'));
-        const replaceWithdrawn = action === 'update' && active.service && active.serviceVersion === '3.0.0'
-          && info.serviceVersion === '3.0.0' && COMPONENT_VERSION === '2.6.1';
-        if (!compatible || ((replace || info.upgrade) && active.service && !replaceWithdrawn
+        if (!compatible || ((replace || info.upgrade) && active.service
             && Services.vc.compare(info.serviceVersion, COMPONENT_VERSION) > 0)) {
           block(tr('版本不兼容，请核对插件和服务版本。', 'Incompatible versions. Check the plugin and service versions.'));
-        }
-        else if (replaceWithdrawn) {
-          lines.push(tr('3.0.0 已撤回。确认更新将托管服务降至 2.6.1，保留原目录、输出与设置，可撤销此更改。',
-            '3.0.0 was withdrawn. Confirm Update to downgrade the managed service to 2.6.1. The previous folder, outputs and settings are kept. You can undo this change.'));
         }
         if (info.lite) lines.push(info.caj ? tr('支持 CAJ', 'CAJ available') : tr('仅 PDF', 'PDF only'));
         else if (!info.running && !lite) lines.push(tr('模型 · ', 'Models · ') + (info.models

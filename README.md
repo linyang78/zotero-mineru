@@ -6,6 +6,8 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+In 2.6.2, right-click a library item and open **MinerU** to see [all six commands](#use-the-context-menu). The **Tools** menu is unchanged.
+
 ## GPU memory sharing in 2.6.1
 
 Open **Tools → MinerU Task Center** or the desktop scheduler and enable **Yield VRAM to other local models**. MinerU can pause new work and release its own GPU workers while other compute processes use the card. [See how memory sharing works](#gpu-management-and-cli).
@@ -14,7 +16,7 @@ Update the Zotero extension and local Windows service separately. For managed in
 
 ## Export documents in 2.6
 
-Select parsed items and right-click **MinerU: Export Documents**. Choose one format and a trusted folder. Each document gets its own new subfolder. The original **Export Markdown and Images** command remains available. The service can be offline.
+Right-click the selected papers and choose **MinerU → Export Documents…**. Choose one format and a trusted folder. Each document gets its own new subfolder. For Markdown and figures only, choose **MinerU → Export Markdown and Images…**. Both commands work offline with existing results.
 
 | Format | What to open |
 | --- | --- |
@@ -28,7 +30,7 @@ Check the export report, especially before sharing. Bundles may include layout t
 
 ## Gemini Notebook notes and questions in 2.5
 
-Select personal library items, open **Upload to Gemini Notebook**, choose a notebook and click **Notes and questions**. This opens a preview without uploading files. **Use collection name** fills the new notebook field. Check the IDs of existing notebooks with that name before selecting a destination.
+Right-click the selected items in your personal library and choose **MinerU → Upload to Gemini Notebook…**. Select a notebook and click **Notes and questions**. This opens a preview without uploading files. **Use collection name** fills the new notebook field. Check the IDs of existing notebooks with that name before selecting a destination.
 
 - Choose the local target first. **Preview notes** reads the remote notes. Select one, review the text and confirm **Import as Zotero note**. A changed remote note can be saved as a separate copy. Local edits, deleted notes and imports under other items block automatic duplication. Keep the private `zotero-mineru-imported-notes.json` in your profile. Zotero may sync the new note.
 - **Check sources for questions** matches your selection to current files, local upload receipts and ready notebook sources. Select sources, write a question or fill in a summary or key equation prompt. Confirm the notebook, sources and question before sending to Google. The CLI receives the question as a command argument. Avoid secrets. Importing the answer requires a separate confirmation.
@@ -66,7 +68,7 @@ Use **TeX** for LaTeX source. **Word** copies MathML from a successfully rendere
 
 ## PDF and Markdown workspace
 
-Select one parsed paper, PDF or Markdown attachment. Right-click **MinerU: PDF and Markdown Workspace** or open it from **Tools**. The workspace reads the existing local files without starting the recognition service.
+Right-click one parsed paper, PDF or Markdown attachment and choose **MinerU → PDF and Markdown Workspace…**. You can also use **Tools → MinerU PDF and Markdown Workspace…**. The workspace reads the existing local files without starting the recognition service.
 
 | Goal | Action |
 | --- | --- |
@@ -111,7 +113,7 @@ To update, select the managed folder and component, choose **Update**, preview a
 
 ## Install from Zotero
 
-**No NVIDIA GPU?** Since 1.11.0, select the cloud-only plan under **Settings → MinerU → Components for Windows**. Allow about 1 GiB for the local helper. It needs no CUDA, Torch or model downloads. The CAJ converter and Gemini Notebook CLI are optional. Save your own MinerU API token, then choose **Parse PDF / CAJ in the Cloud** and confirm the files. Local parsing and Agentero never fall back to cloud. Gemini Notebook requires a separate destination and confirmation.
+**No NVIDIA GPU?** Since 1.11.0, select the cloud-only plan under **Settings → MinerU → Components for Windows**. Allow about 1 GiB for the local helper. It needs no CUDA, Torch or model downloads. The CAJ converter and Gemini Notebook CLI are optional. Save your own MinerU API token, then right-click the selected papers, choose **MinerU → Parse PDF / CAJ in the Cloud…** and confirm the files. Local parsing and Agentero never fall back to cloud. Gemini Notebook requires a separate destination and confirmation.
 
 Each uncached PDF goes to MinerU and can consume quota. The limit is 200 pages and 200 MB per file. **Tools → Stop MinerU Cloud Batch** stops further submissions and asks the service to stop waiting. Check the provider's task list before retrying. Files already sent can still be processed and billed. To add local processing later, use the same folder and install the local plan. Existing results stay linked.
 
@@ -157,7 +159,7 @@ Complete Google authentication in your own browser. Existing users can keep thei
 
 ### Incremental uploads
 
-In **Upload to Gemini Notebook**, select or create a notebook. **Bind Collection** remembers the target for the current Zotero collection and CLI account. It never schedules an upload. Review the target, format and files before clicking **Upload**. Changes are added as new sources. Existing remote sources are never replaced. Identical content in two collections counts once for the same account, notebook and format.
+In **MinerU → Upload to Gemini Notebook…**, select or create a notebook. **Bind Collection** remembers the target for the current Zotero collection and CLI account. It never schedules an upload. Review the target, format and files before clicking **Upload**. Changes are added as new sources. Existing remote sources are never replaced. Identical content in two collections counts once for the same account, notebook and format.
 
 The extension checks the CLI profile and hashes the account email and file contents locally. If the CLI cannot confirm the account, check your profile and sign in again. Keep the private `zotero-mineru-sync.json` in your Zotero profile. It stores hashes, bindings and source IDs. Earlier versions and other profiles have no matching records. The CLI reports IDs, titles and status. It cannot detect edits that leave all three unchanged.
 
@@ -165,13 +167,16 @@ Use **Retry file** for a confirmed failure. If a source was renamed, removed or 
 
 ## Use the context menu
 
-| Command in Zotero | Behavior |
-| --- | --- |
-| MinerU: PDF and Markdown Workspace… | Compare an existing result with the original PDF, locate equations, edit, undo and export. |
-| MinerU: Parse PDF / CAJ Locally (Skip Existing) | Parse local files with GPU inference. The default is Advanced. The extension supports parent items, individual attachments, multi-selection, and Ctrl+A. |
-| MinerU: Parse PDF / CAJ in the Cloud… | Review the upload list. On confirmation, send uncached PDFs to [MinerU's official VLM API](https://mineru.net/apiManage/docs). CAJ is first converted to PDF locally. The provider limits each input to 200 MB and 200 pages. |
-| MinerU: Export Markdown and Images… | Copy the Markdown and its images to a directory per paper. Repeated exports use unique names. The service can be offline. |
-| MinerU: Upload to Gemini Notebook… | Search and choose one destination, verify the selected files and format, then click **Upload**. You can stop pending uploads. Missing Markdown can be generated locally after confirmation. |
+Select items or attachments in your personal library. Use **Ctrl+A** to select the whole list. Right-click the selection and open **MinerU**.
+
+| Group | Command under MinerU | Behavior |
+| --- | --- | --- |
+| Parse | Parse PDF / CAJ Locally (Skip Existing) | Use the local GPU and skip existing results. The default is Advanced. |
+| | Parse PDF / CAJ in the Cloud… | Review the upload list. On confirmation, send uncached PDFs to [MinerU's official VLM API](https://mineru.net/apiManage/docs). CAJ is first converted to PDF locally. The provider limits each input to 200 MB and 200 pages. |
+| Review and export | PDF and Markdown Workspace… | Compare one result with the original PDF, locate equations, edit, undo and export. |
+| | Export Markdown and Images… | Copy Markdown and images to a separate folder per paper. Repeated exports use unique names. |
+| | Export Documents… | Choose [Word, LaTeX, tables, Obsidian or Agentero](#export-documents-in-26). |
+| Upload | Upload to Gemini Notebook… | Choose one destination, verify the selected files and format, then click **Upload**. You can stop pending uploads. Missing Markdown can be generated locally after confirmation. |
 
 By default each source gets a linked Markdown attachment. Standalone sources use related items. Local Advanced and cloud VLM reuse the same output. Switching modes does not reprocess an already linked paper. The local Standard tier retains a separate service cache for comparison. Group libraries do not support Zotero linked-file attachments.
 

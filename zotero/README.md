@@ -2,17 +2,19 @@
 
 在 Windows 个人文库中右键识别论文，导出 Markdown 和配图，或将选中的文件批量上传到 Gemini Notebook。插件使用 Zotero 原生菜单，适用于 Zotero 10，已在 10.0.12 上验证。
 
+从 2.6.2 起，右键单击文库中的条目或附件，展开 **MinerU** 子菜单。六项命令按识别、对照与导出、上传分为三组，详见[命令列表](../README.zh-CN.md#日常使用)。工具菜单保持不变。
+
 ## 2.6.1 显存管理
 
 更新本机服务后，在 **工具 → MinerU 任务中心** 可开启 **为其他本地模型让出显存**。详见[显存管理说明](../README.zh-CN.md#261-显存管理)。
 
 ## 导出与迁移
 
-选中已识别文献，右键使用 **MinerU 多格式导出**，按需选择 Word、LaTeX、表格、Obsidian 或 Agentero。详见[导出说明与格式限制](../README.zh-CN.md#26-多格式导出)。
+选中已识别文献，右键选择 **MinerU → 多格式导出…**，按需选择 Word、LaTeX、表格、Obsidian 或 Agentero。详见[导出说明与格式限制](../README.zh-CN.md#26-多格式导出)。
 
 ## 笔记导回与提问
 
-选中文献，在 Gemini Notebook 上传窗口选定目标，再打开 **笔记与提问**。可预览笔记、核对已上传的来源、逐条确认导回。详见[账号边界与页码核对](../README.zh-CN.md#25-笔记导回与提问)。
+选中文献，右键选择 **MinerU → 上传到 Gemini Notebook…**。选定目标笔记本，再打开 **笔记与提问**。可预览笔记、核对已上传的来源、逐条确认导回。详见[账号边界与页码核对](../README.zh-CN.md#25-笔记导回与提问)。
 
 ## 设置在哪里
 
@@ -26,19 +28,19 @@
 
 1. 在 Zotero 的 **工具 → 插件** 中，点击齿轮，选择 **从文件安装插件**，打开[发布包](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。自行按下文打包时使用生成的 `dist/zotero-mineru.xpi`。旧版本升级时直接选择新包，插件 ID 与用户偏好沿用原值。
 2. 按[项目说明](../README.zh-CN.md)在设置中选择需要的组件或复用已有服务。托管服务按需启动。源码安装可运行项目根目录的 `start.cmd`。
-3. 在个人文库里选中论文条目或 PDF、CAJ 附件，右键选 **MinerU 识别 PDF / CAJ（本地，跳过已有）**。要处理整个分类，可在列表中按 `Ctrl+A`。右键菜单较长时，Zotero 会把插件命令收进子菜单。
+3. 在个人文库里选中论文条目或 PDF、CAJ 附件，右键选择 **MinerU → 本地识别 PDF / CAJ（跳过已有）**。要处理整个分类，可在列表中按 `Ctrl+A`。
 4. 在原条目下双击标题以 `MinerU Markdown [附件键]` 开头的链接即可打开本机文件。独立附件没有父条目时，插件会将 Markdown 加到相同分类，并在两个附件间建立关联。
-5. 右键选 **MinerU 导出 Markdown 和图片…**，再选择目标文件夹。既可选父条目，也可单选来源附件或生成的 Markdown。每份结果独占一个目录，含以来源文件命名的 `.md` 和原有的 `images/`。重复导出会创建带编号的新目录，已有文件不会被覆盖。导出不要求服务在线。
+5. 右键选择 **MinerU → 导出 Markdown 和图片…**，再选择目标文件夹。既可选父条目，也可单选来源附件或生成的 Markdown。每份结果独占一个目录，含以来源文件命名的 `.md` 和原有的 `images/`。重复导出会创建带编号的新目录，已有文件不会被覆盖。导出不要求服务在线。
 
 ## PDF 与 Markdown 对照
 
-右键和工具菜单均可打开对照工作区。选一份已关联 Markdown 的来源，左侧核对 PDF，右侧编辑、对比修改后保存。旧缓存无页码时只能整篇编辑。撤销记录只保留上一次，存于本机 Zotero 配置目录。详见[对照工作区](../README.zh-CN.md#对照工作区)。
+选一份已关联 Markdown 的来源，右键选择 **MinerU → PDF 与 Markdown 对照…**，也可从 **工具 → MinerU PDF 与 Markdown 对照…** 打开。在左侧核对 PDF，右侧编辑、对比修改后保存。旧缓存无页码时只能整篇编辑。撤销记录只保留上一次，存于本机 Zotero 配置目录。详见[对照工作区](../README.zh-CN.md#对照工作区)。
 
 2.1.0 可通过定位按钮选择公式，再点击 **校对公式**。缺少可靠坐标时，在原页手工框选。选区识别使用本机 GPU，Word 复制使用安全排版的 MathML。自动检查提示矩阵行列、编号和正文引用疑点，符号是否正确仍需核对原页。
 
 ## MinerU 官方云端
 
-在 **编辑 → 设置 → MinerU** 的「MinerU 官方云端」中保存官方 Token，或在 [desktop.cmd](../desktop.cmd) 点 **云端 Token**。选择论文后右键点 **MinerU 官方云端识别 PDF / CAJ…**，确认待上传文件。只会发送未识别且没有可复用结果的文档。取消确认不会上传。单文件受官方 200 MB、200 页限制。每批最多同时提交两份，CAJ 先本地转为 PDF。
+在 **编辑 → 设置 → MinerU** 的「MinerU 官方云端」中保存官方 Token，或在 [desktop.cmd](../desktop.cmd) 点 **云端 Token**。选中论文后右键选择 **MinerU → 官方云端识别 PDF / CAJ…**，确认待上传文件。只会发送未识别且没有可复用结果的文档。取消确认不会上传。单文件受官方 200 MB、200 页限制。每批最多同时提交两份，CAJ 先本地转为 PDF。
 
 每份原附件只挂接一个 Markdown。本地和官方云端共用这个附件，重复选择不新增副本、不重写已完成的结果。切换模式不会强制重跑。Gemini Notebook 为另一个独立功能，识别不会自动触发 Gemini Notebook 上传。
 
@@ -48,7 +50,7 @@
 
 使用 [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli)，由 jacob-bd 维护。已测试 0.21.3。请按[安装说明](../README.zh-CN.md#gemini-notebook)配置。默认从用户本地 bin 目录和 PATH 检测 nlm.exe。可以在设置页指定路径和可选的 CLI 配置名。先点「保存设置」，再点「测试连接」。
 
-1. 在 Zotero 中选中一个或多个条目、PDF、CAJ 或 MinerU Markdown 链接附件，右键点击 **MinerU 上传到 Gemini Notebook…**。可用 Ctrl+A 批量选择。
+1. 在 Zotero 中选中一个或多个条目、PDF、CAJ 或 MinerU Markdown 链接附件，右键选择 **MinerU → 上传到 Gemini Notebook…**。可用 Ctrl+A 批量选择。
 2. 在窗口中搜索、打开或新建目标笔记本，核对标题、来源数和 ID。可绑定当前 Zotero 分类，下次预选该目标，随时可以解绑。预选不会自动上传。
 3. 选择上传格式，确认勾选的文件。默认 **MinerU Markdown**。已有文件直接上传，缺失时会标注「先识别再上传」，执行后通过本地 MinerU 生成并关联 Markdown。要保留原始版面和图片，选 **原始 PDF**，此模式只处理选中的条目或 PDF，不上传 CAJ。切换格式时保留原来的勾选意图。
 4. 点 **上传 N 份** 才会向 Google 发送文件。请确认共享范围及文件上传权限。Markdown 不包含本地图片文件，插件会请求将来源命名为对应的论文文件名。处理完毕可点 **打开笔记本**。

@@ -92,14 +92,17 @@ async function qaReaderSidebar(window, root, check) {
     tabs.select(reader.tabID);
     await wait(() => tabs.selectedID === reader.tabID && text().includes('Test B') && !get('copy').disabled,'switch back');
     check(!text().includes('Legacy document'),'RS08','切回原阅读器恢复原文档与页码');
+    const localeLinks = () => window.document.querySelectorAll('link[rel="localization"][href="zotero-mineru.ftl"]');
+    check(localeLinks().length === 1, 'RS12', '多个阅读器共用一份菜单翻译资源');
     unregisterReaderSidebar();
     await wait(() => !details()?.querySelector('.mineru-reader-panel'),'unregister');
+    check(!localeLinks().length, 'RS13', '停用后移除翻译资源，文库右键菜单可继续构建');
     check(!readerPanels.size && !readerSection && !readerObserver,'RS09','禁用移除侧栏和监听器');
     Zotero.Prefs.set('mineruLocal.language','en');
     registerReaderSidebar(plugin);
     await expose();
     await wait(() => text().includes('Test B'),'re-enable');
-    check(get('open').textContent === 'Workspace' && details().querySelectorAll('.mineru-reader-panel').length === 1,
+    check(localeLinks().length === 1 && get('open').textContent === 'Workspace' && details().querySelectorAll('.mineru-reader-panel').length === 1,
       'RS10','英文环境重新启用只有一个侧栏');
     for (const reader of readers.splice(0)) tabs.close(reader.tabID);
     await wait(() => !readerPanels.size,'close tabs');

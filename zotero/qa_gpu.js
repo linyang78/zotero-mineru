@@ -27,9 +27,12 @@ async function qaGpu(window, root, check, result) {
   const popup = window.document.createXULElement('menupopup');
   Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {skipGrouping:true,getContext:()=>({items})});
   popup.dispatchEvent(new window.Event('popupshowing'));
-  const action = popup.querySelector('menuitem[label^="MinerU 识别"]');
+  const sub = popup.querySelector('menu[label="MinerU"] > menupopup');
+  sub.dispatchEvent(new window.Event('popupshowing'));
+  const action = sub.querySelector('menuitem[label^="本地识别"]');
   action.dispatchEvent(new window.Event('command'));
   while (busy) await Zotero.Promise.delay(100);
+  sub.dispatchEvent(new window.Event('popuphidden'));
   popup.dispatchEvent(new window.Event('popuphidden'));
   result.states = [...new Set(states)];
   result.finished = finished;

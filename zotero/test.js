@@ -36,7 +36,7 @@ async function testNotebook(window, command) {
     change('list', books[1].id);
     await waitFor(() => !find('upload').disabled, 'explicit notebook selection');
   }
-  await command(2, async () => {
+  await command('上传到 Gemini Notebook…', async () => {
     await open();
     checks()[0].click();
     change('format', 'pdf');
@@ -51,7 +51,7 @@ async function testNotebook(window, command) {
     find('cancel').click();
   });
   if (uploads.length) throw new Error('Cancel sent an upload');
-  await command(2, async () => {
+  await command('上传到 Gemini Notebook…', async () => {
     await open();
     find('upload').click();
     await waitFor(() => find('cancel')?.textContent.trim() === '关闭', 'upload summary');
@@ -66,7 +66,7 @@ async function testNotebook(window, command) {
     throw new Error('Upload target, format, deduplication or continuation failed');
   }
   async function send(mode, summary, stop = false) {
-    await command(2, async () => {
+    await command('上传到 Gemini Notebook…', async () => {
       await open();
       change('format', mode);
       await waitFor(() => !find('upload').disabled && notebookDialog.dataset.preview === 'ready', 'upload preview');
@@ -154,7 +154,7 @@ async function smoke() {
   notebookSources = async () => [];
   let account = 0;
   notebookAccount = async () => String(account).padStart(64, '0');
-  async function command(index = 0, interact) {
+  async function command(label = '本地识别 PDF / CAJ（跳过已有）', interact) {
     // Each smoke case starts with a fresh mock account. Dedicated tests reuse receipts.
     account++;
     const popup = window.document.createXULElement('menupopup');
@@ -162,12 +162,17 @@ async function smoke() {
       skipGrouping: true, getContext: () => ({ items: selected })
     });
     popup.dispatchEvent(new window.Event('popupshowing'));
-    const buttons = popup.querySelectorAll('menuitem[label^="MinerU"]');
-    if (buttons.length !== 6 || buttons[index].disabled || !buttons[3].getAttribute('label').includes('官方云端') ||
-        buttons[2].getAttribute('label') !== 'MinerU 上传到 Gemini Notebook…') throw new Error('Missing context menu');
-    buttons[index].dispatchEvent(new window.Event('command'));
+    const menu = popup.querySelector('menu[label="MinerU"]');
+    if (!menu || menu.disabled || popup.querySelector('menuitem[label^="MinerU"]')) throw new Error('Expected one MinerU submenu');
+    const sub = menu.querySelector('menupopup');
+    sub.dispatchEvent(new window.Event('popupshowing'));
+    const buttons = [...sub.querySelectorAll('menuitem')];
+    const button = buttons.find(node => node.getAttribute('label') === label);
+    if (buttons.length !== 6 || !button || button.disabled) throw new Error('Missing action ' + label);
+    button.dispatchEvent(new window.Event('command'));
     if (interact) await interact();
     while (busy) await Zotero.Promise.delay(50);
+    sub.dispatchEvent(new window.Event('popuphidden'));
     popup.dispatchEvent(new window.Event('popuphidden'));
   }
   if (!live) {
@@ -179,7 +184,7 @@ async function smoke() {
       sent.push(args[4]);
       return { source_id: 'mock' };
     };
-    await command(2, async () => {
+    await command('上传到 Gemini Notebook…', async () => {
       const get = id => window.document.getElementById('nb-' + id);
       await waitFor(() => get('list')?.options.length, 'new source preview');
       if (posted || !get('files').textContent.includes('先识别再上传')) throw new Error('Unexpected early recognition');

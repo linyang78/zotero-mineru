@@ -210,4 +210,8 @@ function unregisterReaderSidebar() {
   for (const body of readerPanels.keys()) clearReaderPanel(body);
   if (readerSection) Zotero.ItemPaneManager.unregisterSection(readerSection);
   readerSection = null;
+  // A dangling Fluent resource stops Zotero from translating the library context menu.
+  for (const win of [...Zotero.getMainWindows(), ...Services.wm.getEnumerator('zotero:reader')]) {
+    win.document.querySelector('link[rel="localization"][href="zotero-mineru.ftl"]')?.remove();
+  }
 }

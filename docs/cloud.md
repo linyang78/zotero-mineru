@@ -10,7 +10,7 @@
 
 | 入口 | 本地 | 官方云端 |
 | --- | --- | --- |
-| Zotero 1.8.0 | 右键本地识别 | 右键官方云端识别，核对清单再确认 |
+| Zotero 插件 2.6.2 | 右键选择 **MinerU → 本地识别 PDF / CAJ（跳过已有）** | 右键选择 **MinerU → 官方云端识别 PDF / CAJ…**，核对清单再确认 |
 | 独立窗口 | 默认本地 Advanced，可选 Standard | 选择「官方云端 · VLM」，点开始识别并确认 |
 | client.py | 直接传文件或目录 | 明确加 `--provider cloud` 即授权上传该批文档，不会再次询问 |
 | 本机 HTTP | POST /jobs 省略 provider 或设置 local | 同一接口显式传 provider=cloud，须提供本机 Bearer 令牌 |
@@ -22,7 +22,7 @@
 - 对同一份 PDF 或 CAJ，官方 VLM 和本地 Advanced 共用既有目录和 paper.md。没有额外的云端文件夹或附件。首次成功的结果供两端复用。保留图片相对路径，导出文件名不加来源后缀。原先专门用于本地精度对比的 Standard 缓存保持兼容。
 - 现有有效 Markdown 会直接跳过。出现并发请求，同一模式按任务编号复用；另一模式提示等待后复用。模式切换不是强制重新识别。原文件替换为新内容时，仍须按 [插件维护说明](../zotero/README.md) 处理旧附件。
 - 文件上传前先作本地预检。CAJ 转换、文档页数检查、缓存命中、图文导出均不需要运行 GPU 模型。云端和本地相互独立，不会在失败时切换处理方式。其他程序要求释放显存时，云端工作可以继续。
-- Agentero 迁移仍通过本机入口。已有官方结果可复用，桥接会打包官方 layout.json 和 content_list.json；若官方缺少版面文件，Markdown 仍可用，版面桥接可能不能完成。不会自动把 Agentero 论文发到云端。Gemini Notebook 仍由独立菜单触发。
+- Agentero 迁移仍通过本机入口。已有官方结果可复用，桥接会打包官方 layout.json 和 content_list.json。若官方缺少版面文件，Markdown 仍可用，版面桥接可能不能完成。不会自动把 Agentero 论文发到云端。要上传至 Gemini Notebook，需单独选择 **MinerU → 上传到 Gemini Notebook…** 并确认。
 
 ## 验证范围
 

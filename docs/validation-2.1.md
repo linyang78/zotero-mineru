@@ -2,9 +2,9 @@
 
 ## Try it / 操作步骤
 
-Select a parsed PDF in your personal library. Open **MinerU: PDF and Markdown Workspace**, use the location button beside a formula and choose **Review equation**. Draw a tighter box if necessary. **Reprocess box locally** sends the selected region to the local GPU job queue. It does not use cloud recognition. A missing page map, changed source or ambiguous result prevents automatic replacement. You can correct a single formula by hand. Compare the candidate with the original and confirm the change. A renumbering requires page editing.
+In 2.6.2, right-click a parsed PDF in your personal library and choose **MinerU → PDF and Markdown Workspace…**. Use the location button beside a formula and choose **Review equation**. Draw a tighter box if necessary. **Reprocess box locally** sends the selected region to the local GPU job queue. It does not use cloud recognition. A missing page map, changed source or ambiguous result prevents automatic replacement. You can correct a single formula by hand. Compare the candidate with the original and confirm the change. A renumbering requires page editing.
 
-在个人文库选择已识别的 PDF，打开对照工作区。点击公式旁的定位按钮，选择 **校对公式**。检查已有定位框或在原页重新框选。只选一条公式，并尽量避开相邻文字。局部识别需要本地 GPU 服务 2.1.0 或更高版本。对比候选、确认保存后，原公式的分隔符、编号和邻近正文保留。核对结果有误时可以撤销。页界不完整、原文变更和识别出多个公式时，请人工复核。
+使用 2.6.2 插件时，在个人文库中右键单击已识别的 PDF，选择 **MinerU → PDF 与 Markdown 对照…**。点击公式旁的定位按钮，选择 **校对公式**。检查已有定位框或在原页重新框选。只选一条公式，并尽量避开相邻文字。局部识别需要本地 GPU 服务 2.1.0 或更高版本。对比候选、确认保存后，原公式的分隔符、编号和邻近正文保留。核对结果有误时可以撤销。页界不完整、原文变更和识别出多个公式时，请人工复核。
 
 ## Reproduce / 复现
 

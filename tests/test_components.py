@@ -264,7 +264,7 @@ function Invoke-ComponentProcess($exe, $arguments) {
         self.script.write_text(script.replace("\ntry {\n", fixtures + "\ntry {\n"), encoding="ascii")
         return fixture
 
-    def test_withdrawn_service_replacement_is_limited_to_explicit_update_and_reversible(self):
+    def test_managed_service_update_blocks_downgrades_and_preserves_rollback(self):
         fixture = self.staged_installer()
         manifest = fixture / "zotero/manifest.json"
         old = self.base / "s-12345678"
@@ -276,17 +276,14 @@ function Invoke-ComponentProcess($exe, $arguments) {
         edit = self.base / "outputs/edited.md"
         edit.write_text("manual edits")
         active, previous = self.base / "active.json", self.base / "previous.json"
-        original = dict(service=str(old), serviceVersion="3.0.0", cli="", cliVersion="", edition="cloud", caj=False)
-        for prior, target, action in (("3.0.0", "2.6.1", "repair"), ("3.0.0", "2.6.0", "update"),
-                                      ("3.0.0", "2.6.2", "update"), ("3.0.1", "2.6.1", "update"),
-                                      ("2.6.2", "2.6.1", "update")):
-            with self.subTest(prior=prior, target=target, action=action):
-                manifest.write_text(json.dumps(dict(version=target)))
-                active.write_text(json.dumps(dict(original, serviceVersion=prior)))
+        original = dict(service=str(old), serviceVersion="2.6.1", cli="", cliVersion="", edition="cloud", caj=False)
+        target = json.loads(manifest.read_bytes())["version"]
+        for action in ("update", "repair"):
+            with self.subTest(action=action):
+                active.write_text(json.dumps(dict(original, serviceVersion="99.0.0")))
                 self.assertEqual(self.install(action, plan="cloud")["message"], "incompatible")
                 self.assertFalse(previous.exists())
         active.write_text(json.dumps(original))
-        manifest.write_text(json.dumps(dict(version="2.6.1")))
         for block in ("busy", "external"):
             self.env["FIXTURE_BLOCK"] = block
             self.assertEqual(self.install("update", plan="cloud")["message"], block)
@@ -295,7 +292,7 @@ function Invoke-ComponentProcess($exe, $arguments) {
         del self.env["FIXTURE_BLOCK"]
         self.install("update", plan="cloud", success=True)
         updated = json.loads(active.read_bytes())
-        self.assertEqual(updated["serviceVersion"], "2.6.1")
+        self.assertEqual(updated["serviceVersion"], target)
         self.assertNotEqual(updated["service"], str(old))
         self.assertEqual(json.loads(previous.read_bytes()), original)
         self.install("rollback", plan="cloud", success=True)
