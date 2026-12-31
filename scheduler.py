@@ -9,10 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from doc_cost import CostModel, prepare_document
-from gpu_policy import Monitor, Policy
-from gpu_worker import Worker, read_profile
+
+if TYPE_CHECKING:
+    from gpu_worker import Worker
 
 PRIORITY = {"interactive": 0, "normal": 1, "batch": 2, "agentero": 3}
 _arrivals = count()
@@ -62,7 +64,7 @@ class Document:
 
 @dataclass
 class Slot:
-    worker: Worker
+    worker: "Worker"
     number: int
     active: dict = field(default_factory=dict)
     last_used: float = field(default_factory=time.monotonic)
@@ -75,32 +77,44 @@ DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, m
 
 
 class Scheduler:
-    def __init__(self, jobs, *, config_path=None, worker_factory=Worker, monitor=None,
+    def __init__(self, jobs, *, config_path=None, worker_factory=None, monitor=None,
                  prepare=prepare_document, profile=None):
         self.jobs = jobs
         self.changed = threading.Condition(jobs.lock)
-        self.monitor = monitor or Monitor()
-        self.memory = self.monitor.sample()
-        self.worker_factory = worker_factory
         self.prepare = prepare
-        self.policy = Policy()
-        self.costs = CostModel()
         self.completed = self.failed = 0
         self.settings = DEFAULTS.copy()
         self.config_path = config_path
         if config_path and config_path.is_file():
             self.settings.update(self._validated(json.loads(config_path.read_text(encoding="utf-8"))))
-        self.profile = profile or {}
-        if profile is None and config_path:
-            calibrated = config_path.with_name("gpu-profile.json")
-            if calibrated.is_file():
-                self.profile = read_profile(calibrated, self.monitor.name)
         self.cpu = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-prep")
         self.pending = {}
         self.slots = []
         self.paused = self.releasing = self.exiting = False
         self.reason = ""
         self.next_sample = self.serial_until = 0
+        self.cloud_only = config_path is not None and config_path.with_name("cloud-only").is_file()
+        self.profile = {}
+        if self.cloud_only:
+            self.name = "Cloud only"
+            self.thread = self.monitor = None
+            self.memory = dict(total_mib=None, free_mib=None, utilization=None, worker_mib=None)
+            return
+
+        from gpu_policy import Monitor, Policy
+        from gpu_worker import Worker, read_profile
+
+        self.monitor = monitor or Monitor()
+        self.name = self.monitor.name
+        self.memory = self.monitor.sample()
+        self.worker_factory = worker_factory or Worker
+        self.policy = Policy()
+        self.costs = CostModel()
+        self.profile = profile or {}
+        if profile is None and config_path:
+            calibrated = config_path.with_name("gpu-profile.json")
+            if calibrated.is_file():
+                self.profile = read_profile(calibrated, self.name)
         self.thread = threading.Thread(target=self._loop, name="gpu-scheduler", daemon=True)
         self.thread.start()
 
@@ -116,6 +130,8 @@ class Scheduler:
         return settings
 
     def control(self, action, options):
+        if self.cloud_only and (action != "configure" or set(options) != {"service_idle_seconds"}):
+            raise ValueError("轻量版不支持 GPU 调度。")
         with self.changed:
             if action == "configure":
                 updated = {**self.settings, **self._validated(options)}
@@ -165,7 +181,8 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
-        return dict(server_version="1.10.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
+        return dict(server_version="1.11.0", mode="轻量云端" if self.cloud_only else mode,
+                    paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)
 
@@ -355,4 +372,5 @@ class Scheduler:
         with self.changed:
             self.exiting = True
             self.changed.notify_all()
-        self.thread.join()
+        if self.thread:
+            self.thread.join()

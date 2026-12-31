@@ -1,10 +1,12 @@
 param(
     [Parameter(Mandatory)][string]$Root,
-    [Parameter(Mandatory)][ValidateSet('local','full','notebook')][string]$Plan,
+    [Parameter(Mandatory)][ValidateSet('local','full','notebook','cloud')][string]$Plan,
     [Parameter(Mandatory)][ValidateSet('install','verify','repair','update','uninstall','rollback')][string]$Action,
     [ValidateSet('huggingface','modelscope')][string]$Source = 'huggingface',
     [string]$Cli,
     [switch]$ReuseService,
+    [switch]$WithCaj,
+    [switch]$WithNotebook,
     [Parameter(Mandatory)][string]$State
 )
 $ErrorActionPreference = 'Stop'
@@ -36,7 +38,8 @@ function Read-ComponentManifest($file) {
         throw 'Invalid component path'
     }
     if ($record.service -and ($record.serviceVersion -notmatch '^\d+\.\d+\.\d+$' -or
-        ($record.apiVersion -and $record.apiVersion -ne 1))) { throw 'incompatible' }
+        ($record.apiVersion -and $record.apiVersion -ne 1) -or
+        ($record.edition -and $record.edition -notin @('local','cloud')))) { throw 'incompatible' }
     return $record
 }
 
@@ -113,14 +116,20 @@ function Invoke-ServiceCheck($record, $mode) {
 function Test-ComponentService($record, $install) {
     $folder = $record.service
     $python = "$folder\.venv\Scripts\python.exe"
-    Set-ComponentStep 'cuda'
-    Invoke-ComponentProcess $python @('-B','-X','utf8','-c','from engine import prepare_cuda; prepare_cuda()') $folder
-    Set-ComponentStep 'caj'
-    & "$folder\install-caj.ps1" -Cache $cache -Verify:(!$install)
-    Set-ComponentStep 'models'
-    $options = @('-B','-X','utf8','download.py','--source',$Source)
-    if (!$install) { $options += '--verify' }
-    Invoke-ComponentProcess $python $options $folder
+    $light = $record.edition -eq 'cloud'
+    if ($light -ne [IO.File]::Exists("$folder\.local\cloud-only")) { throw 'incompatible' }
+    if (!$light) {
+        Set-ComponentStep 'cuda'
+        Invoke-ComponentProcess $python @('-B','-X','utf8','-c','from engine import prepare_cuda; prepare_cuda()') $folder
+        Set-ComponentStep 'models'
+        $options = @('-B','-X','utf8','download.py','--source',$Source)
+        if (!$install) { $options += '--verify' }
+        Invoke-ComponentProcess $python $options $folder
+    }
+    if (!$light -or $record.caj) {
+        Set-ComponentStep 'caj'
+        & "$folder\install-caj.ps1" -Cache $cache -Verify:(!$install)
+    }
     Set-ComponentStep 'verify'
     Invoke-ServiceCheck $record 'probe'
 }
@@ -143,8 +152,9 @@ try {
     $active = Join-Path $base 'active.json'
     $previous = Join-Path $base 'previous.json'
     $cache = Join-Path $base 'cache'
+    $cloud = $Plan -eq 'cloud'
     $service = $Plan -ne 'notebook' -and !$ReuseService
-    $notebook = $Plan -ne 'local' -and !$Cli
+    $notebook = ($Plan -in @('full','notebook') -or ($cloud -and $WithNotebook)) -and !$Cli
     if ($Cli -and ($Cli -notmatch '^[a-z]:\\.+\\nlm\.exe$' -or ![IO.File]::Exists($Cli))) { throw 'Invalid CLI path' }
     if ($Action -ne 'install' -and ![IO.File]::Exists($active)) { throw 'No managed components' }
     [IO.Directory]::CreateDirectory($base) | Out-Null
@@ -153,6 +163,9 @@ try {
     $current = [pscustomobject]@{service=''; cli=''; serviceVersion=''; cliVersion=''}
     if ([IO.File]::Exists($active)) { $current = Read-ComponentManifest $active }
     $next = $current.psobject.Copy()
+    $upgrade = !$cloud -and $current.edition -eq 'cloud' -and $Action -eq 'install'
+    if ($service -and $Action -ne 'rollback' -and $current.service -and !$upgrade -and
+        $cloud -ne ($current.edition -eq 'cloud')) { throw 'incompatible' }
     if ($Action -eq 'rollback') {
         $next = Read-ComponentManifest $previous
         if ($next.service -and $next.service -ne $current.service) { Test-ComponentService $next $false }
@@ -163,6 +176,8 @@ try {
             $next.service = ''; $next.serviceVersion = ''
             $next.psobject.Properties.Remove('apiVersion')
             $next.psobject.Properties.Remove('modelVersion')
+            $next.psobject.Properties.Remove('edition')
+            $next.psobject.Properties.Remove('caj')
         }
         if ($notebook) { $next.cli = ''; $next.cliVersion = '' }
     } else {
@@ -170,7 +185,8 @@ try {
             throw 'Missing managed component'
         }
         $replace = $Action -in @('update','repair')
-        $newService = $service -and (!$current.service -or $replace)
+        $addCaj = $cloud -and $WithCaj -and !$current.caj -and $Action -eq 'install'
+        $newService = $service -and (!$current.service -or $replace -or $upgrade -or $addCaj)
         $newCli = $notebook -and (!$current.cli -or $replace)
         if ($newService) {
             $version = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
@@ -181,7 +197,8 @@ try {
         }
         if ($newService -or $newCli) {
             $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base))
-            if ($drive.AvailableFreeSpace -lt (20GB * [int]$newService + 1GB * [int]$newCli)) { throw 'space' }
+            $required = if ($cloud) { 1GB } else { 20GB }
+            if ($drive.AvailableFreeSpace -lt ($required * [int]$newService + 1GB * [int]$newCli)) { throw 'space' }
             Set-ComponentStep 'bootstrap'
             [IO.Directory]::CreateDirectory($cache) | Out-Null
             $uv = Get-ComponentUV
@@ -200,12 +217,17 @@ try {
             Copy-Item -LiteralPath "$PSScriptRoot\zotero\manifest.json" -Destination "$folder\zotero"
             [IO.Directory]::CreateDirectory("$folder\agentero") | Out-Null
             Copy-Item -LiteralPath "$PSScriptRoot\agentero\bridge.py","$PSScriptRoot\agentero\configure.py" -Destination "$folder\agentero"
-            foreach ($pair in @(@('outputs','outputs'), @('models','models-4.5.6'))) {
-                $target = [IO.Directory]::CreateDirectory("$base\$($pair[1])")
-                New-Item -ItemType Junction -Path "$folder\$($pair[0])" -Target $target.FullName | Out-Null
-            }
-            New-ComponentEnvironment "$folder\.venv" 'gpu.lock' 'dependencies'
+            $target = [IO.Directory]::CreateDirectory("$base\outputs")
+            New-Item -ItemType Junction -Path "$folder\outputs" -Target $target.FullName | Out-Null
             [IO.Directory]::CreateDirectory("$folder\.local") | Out-Null
+            if ($cloud) {
+                [IO.File]::WriteAllText("$folder\.local\cloud-only", '1', $utf8)
+                New-ComponentEnvironment "$folder\.venv" 'cloud.lock' 'dependencies'
+            } else {
+                $target = [IO.Directory]::CreateDirectory("$base\models-4.5.6")
+                New-Item -ItemType Junction -Path "$folder\models" -Target $target.FullName | Out-Null
+                New-ComponentEnvironment "$folder\.venv" 'gpu.lock' 'dependencies'
+            }
             [IO.File]::WriteAllText("$folder\.local\installation-id", [Guid]::NewGuid().ToString('N'), $utf8)
             if ($current.service) {
                 foreach ($name in @('scheduler.json','gpu-profile.json')) {
@@ -215,8 +237,12 @@ try {
             }
             $next.service = $folder
             $next.serviceVersion = $version
-            $next | Add-Member -NotePropertyName apiVersion -NotePropertyValue 1 -Force
-            $next | Add-Member -NotePropertyName modelVersion -NotePropertyValue '4.5.6+2605' -Force
+            $next | Add-Member -NotePropertyMembers @{
+                apiVersion = 1
+                edition = if ($cloud) { 'cloud' } else { 'local' }
+                caj = !$cloud -or $WithCaj -or $current.caj
+                modelVersion = if ($cloud) { '' } else { '4.5.6+2605' }
+            } -Force
         }
         if ($service) { Test-ComponentService $next $newService }
         if ($newCli) {

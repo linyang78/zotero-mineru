@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import caj
 import cloud
 from agentero.bridge import create_router
 from engine import Jobs, ROOT, TOKEN, Tier, Priority
@@ -119,7 +120,10 @@ def create_app(jobs, token, gpu, *, install_id=None):
         with jobs.lock:
             queue = counts()
             remote = Counter(job["status"] for job in jobs.jobs.values() if job.get("provider") == "cloud")
-            return {"status": "stopping" if jobs.stopping else "ok", "gpu": gpu, "engine": "lmdeploy",
+            light = jobs.scheduler.cloud_only
+            return {"status": "stopping" if jobs.stopping else "ok", "gpu": "Cloud only" if light else gpu,
+                    "engine": "cloud" if light else "lmdeploy", "edition": "cloud" if light else "local",
+                    "caj": caj.CONVERTER.is_file(),
                     "api_version": 1, "install_id": install_id, "clients": count_clients(),
                     "service_idle_seconds": jobs.scheduler.settings.get("service_idle_seconds", 0),
                     "heartbeat_ttl": HEARTBEAT_TTL,
@@ -183,6 +187,15 @@ def create_app(jobs, token, gpu, *, install_id=None):
         except KeyError as exc:
             raise HTTPException(404, "任务不存在，服务重启后请重新提交。") from exc
 
+    @app.post("/jobs/{job_id}/cancel", dependencies=[Depends(auth)])
+    def cancel(job_id: str):
+        try:
+            return jobs.cancel(job_id)
+        except KeyError as exc:
+            raise HTTPException(404, "任务不存在。") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/stop", dependencies=[Depends(auth)])
     def stop(request: Request):
         with jobs.lock:
@@ -216,7 +229,7 @@ def serve(listener):
     if len(token) < 32:
         raise RuntimeError("本机令牌异常，请检查 " + str(TOKEN))
     jobs = Jobs(ROOT / "outputs", config_path=ROOT / ".local" / "scheduler.json")
-    gpu = jobs.scheduler.monitor.name
+    gpu = jobs.scheduler.name
     host, port = listener.getsockname()
     print(f"Zotero MinerU | {gpu} | http://{host}:{port}", flush=True)
     app = create_app(jobs, token, gpu, install_id=install_id)

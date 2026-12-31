@@ -118,6 +118,8 @@ def control(action=None, **settings):
         info = connect(client)
         if not action:
             return info
+        if info.get("edition") == "cloud" and (action != "configure" or set(settings) != {"service_idle_seconds"}):
+            raise ValueError("轻量版不支持 GPU 调度。")
         if not isinstance(info.get("scheduler"), dict):
             raise RuntimeError("旧版服务不支持调度控制，请在空闲时重启服务。")
         result = response_data(client.post("/control", json={"action": action, **settings}, headers=authorization()))

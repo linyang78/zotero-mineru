@@ -78,6 +78,8 @@ async function runComponentAction(options, onProgress) {
       '-File', PathUtils.join(dir, 'components.ps1'), '-Root', options.root, '-Plan', options.plan,
       '-Action', options.action, '-Source', options.source, '-State', job.state];
     if (options.cli) args.push('-Cli', options.cli);
+    if (options.plan === 'cloud' && options.withNotebook) args.push('-WithNotebook');
+    if (options.plan === 'cloud' && options.withCaj) args.push('-WithCaj');
     if (options.reuseService) args.push('-ReuseService');
     const { finished } = await hiddenProcess(ps, args, dir);
     const read = () => IOUtils.readJSON(job.state).catch(() => null);
@@ -142,6 +144,10 @@ async function waitForService() {
 function initAgentero(root, field, bind, show) {
   for (const action of ['apply', 'restore']) {
     bind('agentero-' + action, 'agentero', async () => {
+      if (action === 'apply' && setting('service') &&
+          await IOUtils.exists(PathUtils.join(setting('service'), '.local', 'cloud-only'))) {
+        throw new Error(tr('Agentero 需要本地版。', 'Agentero requires the local edition.'));
+      }
       const question = action === 'apply'
         ? tr('请退出 Agentero。备份设置，切换到本机解析并关闭云端故障转移？', 'Quit Agentero. Back up settings, use local parsing and disable cloud failover?')
         : tr('请退出 Agentero。备份当前设置并恢复上次切换前的全部配置？', 'Quit Agentero. Back up current settings and restore all settings from before the last switch?');

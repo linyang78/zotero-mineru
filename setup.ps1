@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+if (Test-Path -LiteralPath '.local\cloud-only') { throw 'Use Components in Zotero to add local GPU support to a managed cloud installation.' }
 if (!(Test-Path .venv\Scripts\python.exe)) {
     uv venv --python 3.12
     if ($LASTEXITCODE) { throw 'Python 3.12 setup failed' }

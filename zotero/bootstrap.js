@@ -1,6 +1,6 @@
 const SERVICE = 'http://127.0.0.1:18765';
 const MARKER = /^MinerU Markdown \[([A-Z0-9]{8})\] /;
-let menuID, toolsMenuID, busy = false;
+let menuID, toolsMenuID, cloudBatch, busy = false;
 const PANE = 'mineru-local-settings';
 
 async function startup({ id }) {
@@ -35,6 +35,16 @@ async function startup({ id }) {
       menuType: 'menuitem',
       onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 与 Gemini Notebook 设置…', 'MinerU and Gemini Notebook Settings…')); },
       onCommand() { return Zotero.Utilities.Internal.openPreferences(PANE); }
+    }, {
+      menuType: 'menuitem',
+      onShowing(_, { menuElem, setEnabled }) {
+        menuElem.setAttribute('label', tr('停止 MinerU 云端批次…', 'Stop MinerU Cloud Batch…'));
+        setEnabled(!!cloudBatch && !cloudBatch.stop);
+      },
+      onCommand(event) {
+        if (cloudBatch && event.target.ownerGlobal.confirm(tr('停止后续上传并取消本机等待？已上传的任务可能继续计费。',
+          'Stop further uploads and cancel local waiting? Uploaded jobs may still incur charges.'))) cloudBatch.stop = true;
+      }
     }]
   });
 }
@@ -112,7 +122,8 @@ async function request(route, token, path, priority, provider) {
 
 function supportedService(info) {
   const version = info?.scheduler?.server_version;
-  return info?.engine === 'lmdeploy' && (info.api_version === undefined || info.api_version === 1)
+  return (info?.engine === 'lmdeploy' || (info?.engine === 'cloud' && info.edition === 'cloud' && info.api_version === 1))
+    && (info.api_version === undefined || info.api_version === 1)
     && typeof info.gpu === 'string' && !!info.gpu
     && (!version || (typeof version === 'string' && Services.vc.compare(version, '1.7.0') >= 0));
 }
@@ -169,6 +180,8 @@ async function credentials(batch = {}) {
   if (status !== 'ok') throw new ServiceError(tr('本地服务尚未就绪。', 'The local service is not ready.'));
   if (batch.cloud && cloud?.model !== 'vlm') throw new ServiceError(tr('当前服务不支持官方云端，请启动新版服务。', 'The local service does not support MinerU Cloud. Start the latest version.'));
   await validateService(info);
+  batch.edition = info.edition;
+  batch.caj = info.caj;
   batch.scheduler = !!scheduler;
   const home = Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
   const token = await IOUtils.readUTF8(PathUtils.join(home, '.mineru-local', 'token')).catch(() => '');
@@ -198,6 +211,11 @@ async function submitRecognition(source, batch) {
   const version = await fileVersion(path);
   if (!version) throw new Error(tr('源文件缺失或为空，请先下载。', 'Source file missing or empty. Download it first.'));
   batch.token ??= await credentials(batch);
+  if (batch.stop) return false;
+  if (batch.edition === 'cloud' && !batch.cloud) {
+    throw new ServiceError(tr('轻量版仅支持明确选择的官方云端识别。本次未上传。', 'Cloud-only installation. Choose MinerU Cloud explicitly. Nothing was uploaded.'));
+  }
+  if (batch.caj === false && /\.caj$/i.test(path)) throw new Error(serviceText('请先安装 CAJ 转换器。'));
   if (!menuID || source.deleted || source.getFilePath() !== path) throw new Error(tr('插件已停用或源附件已更改，请重试。', 'The plugin was disabled or the attachment changed. Try again.'));
   if (batch.cloud) {
     const approved = batch.approved.get(source.id);
@@ -349,8 +367,9 @@ async function run(window, items, action) {
       if (!names.length) return window.alert(tr('没有需要上传的本机文件。已有结果会跳过，仅支持个人文库。', 'No local files need uploading. Existing results are skipped. Only personal libraries are supported.'));
       if (!window.confirm(tr('使用 MinerU 官方云端 VLM 识别这 ' + names.length + ' 份文件？',
         'Use MinerU Cloud VLM to parse the selected files (' + names.length + ')?') + '\n\n' +
-        names.join('\n') + '\n\n' + tr('未命中缓存的文件将上传至 mineru.net，可能消耗额度。CAJ 会先在本机转为 PDF。请确认有权上传。取消不会发送文件。',
-          'Uncached files will be uploaded to mineru.net and may use your quota. CAJ files are converted to PDF locally first. Confirm that you have permission to upload. Cancel to send nothing.'))) return;
+        names.join('\n') + '\n\n' + tr('未命中缓存的文件将上传至 mineru.net，可能消耗额度。限 200 页、200 MB。CAJ 先在本机转为 PDF。可在工具菜单停止后续上传。请确认有权上传。取消不会发送文件。',
+          'Uncached files will be uploaded to mineru.net and may use your quota. Limit per PDF is 200 pages and 200 MB. CAJ is converted locally first. Stop pending uploads from Tools. Confirm that you have permission to upload. Cancel to send nothing.'))) return;
+      cloudBatch = batch;
     }
     const folder = exporting && await chooseExportFolder(window);
     if (exporting && !folder) return;
@@ -364,6 +383,15 @@ async function run(window, items, action) {
     // Keep GPU work in flight while linking each result serially in Zotero.
     while (next < files.length || waiting.length) {
       if (!menuID) return;
+      if (batch.stop) {
+        await Promise.allSettled(waiting.map(task => Zotero.HTTP.request('POST',
+          SERVICE + '/jobs/' + encodeURIComponent(task.job.id) + '/cancel', {
+            headers: { Authorization: 'Bearer ' + batch.token }, anon: true, followRedirects: false,
+            timeout: 3000, errorDelayMax: 0
+          })));
+        failures.push(serviceText('已取消本地等待。已上传的云端任务可能继续计费，请在官网核对。'));
+        break;
+      }
       const poll = waiting.length && (next === files.length || waiting.length >= (batch.cloud ? 2 : batch.scheduler ? 4 : 1)
         || waiting[0].nextPoll <= Date.now());
       const active = waiting.find(t => t.running) || waiting[0];
@@ -408,6 +436,7 @@ async function run(window, items, action) {
   }
   finally {
     progress?.startCloseTimer(6000);
+    cloudBatch = null;
     await endBatchLease();
     busy = false;
   }

@@ -66,6 +66,8 @@ async function qaTransport(window, root, check) {
   check(result.done && !result.ok, 'W02', '验证通过的安装程序在隔离目录执行并报告 CLI 缺失');
   const original = { request, managedPython };
   const health = await request('/health');
+  check(supportedService({ ...health, edition: 'cloud', engine: 'cloud', api_version: 1 })
+    && !supportedService({ ...health, engine: 'cloud' }), 'L06', '轻量版仅接受显式声明的兼容接口');
   let starts = 0;
   try {
     const off = async () => { throw new OfflineError('offline'); };

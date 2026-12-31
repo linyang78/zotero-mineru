@@ -28,8 +28,12 @@ To update, select the managed folder and component, choose **Update**, preview a
 
 ## Install from Zotero
 
+**No NVIDIA GPU?** Since 1.11.0, select the cloud-only plan under **Settings → MinerU → Components for Windows**. Allow about 1 GiB for the local helper. It needs no CUDA, Torch or model downloads. The CAJ converter and Gemini Notebook CLI are optional. Save your own MinerU API token, then choose **Parse PDF / CAJ in the Cloud** and confirm the files. Local parsing and Agentero never fall back to cloud. Gemini Notebook requires a separate destination and confirmation.
+
+Each uncached PDF goes to MinerU and can consume quota. The limit is 200 pages and 200 MB per file. **Tools → Stop MinerU Cloud Batch** stops further submissions and asks the service to stop waiting. Check the provider's task list before retrying. Files already sent can still be processed and billed. To add local processing later, use the same folder and install the local plan. Existing results stay linked.
+
 1. Install the [XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) in Zotero 10 on Windows x64. Open **Settings → MinerU → Components for Windows** and choose a permanent local folder.
-2. Choose **Local** for NVIDIA parsing and CAJ, **Local + Gemini Notebook CLI** for both, or **Gemini Notebook CLI only** for existing Markdown and PDFs. The CLI alone needs no GPU. Allow about 20 GiB for local setup and 1 GiB for the CLI, plus space for results, downloads and old versions.
+2. Choose cloud-only, **Local** for NVIDIA parsing and CAJ, **Local + Gemini Notebook CLI** for both, or **Gemini Notebook CLI only** for existing Markdown and PDFs. The CLI alone needs no GPU. Allow about 20 GiB for local setup and 1 GiB for the CLI, plus space for results, downloads and old versions.
 3. Click **Check and Preview**. Check the versions, sources, destination and any detected external installation. This check does not download anything. **Confirm Plan** authorizes the displayed action. The XPI verifies the separate Windows ZIP against its built-in SHA-256 before running the PowerShell installer. You do not need Git, Python or uv beforehand.
 4. For a new managed service, click **Start Managed Service** and then **Check Service**. For the CLI, click **Sign in to Google** and complete authentication yourself. For Agentero, quit the app before choosing the separate backup and configuration option. Restoring settings also restores unrelated preferences from the most recent backup.
 

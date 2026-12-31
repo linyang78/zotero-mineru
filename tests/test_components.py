@@ -51,8 +51,11 @@ class ModelDownloads(unittest.TestCase):
             return pins
 
         cli = pins("notebook.lock")
+        cloud = pins("cloud.lock")
+        self.assertTrue({"fastapi", "pypdfium2", "uvicorn", "httpx"} <= {p.split("==")[0] for p in cloud})
+        self.assertTrue(cloud < pins("gpu.lock"))
         self.assertIn("notebooklm-mcp-cli==0.21.3", cli)
-        self.assertFalse(any(p.startswith(("torch", "nvidia-", "mineru")) for p in cli))
+        self.assertFalse(any(p.startswith(("torch", "nvidia-", "mineru", "lmdeploy")) for p in cli | cloud))
         requirements = (download.ROOT / "requirements.txt").read_text("ascii").replace("[full]", "")
         self.assertTrue(set(requirements.splitlines()) <= pins("gpu.lock"))
 
@@ -151,6 +154,17 @@ class ServiceUpdates(unittest.TestCase):
                 service_update.probe(self.root, "99.0.0", scratch)
         self.assertEqual(paper.read_bytes(), b"existing")
 
+    def test_cloud_candidate_does_not_require_gpu_modules(self):
+        import server
+
+        (self.identity.parent / "cloud-only").touch()
+        version = json.loads((download.ROOT / "zotero/manifest.json").read_bytes())["version"]
+        with patch.dict(os.environ), patch.object(sys, "path", list(sys.path)), \
+                patch.object(server.cloud, "KEY", self.root / "absent"), \
+                patch.dict(sys.modules, {"gpu_worker": None, "gpu_policy": None}):
+            sys.modules.pop("torch", None)
+            service_update.probe(self.root, version, self.root / "probe")
+
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell installer")
 class Components(unittest.TestCase):
@@ -162,11 +176,11 @@ class Components(unittest.TestCase):
         self.base = self.root / "ZoteroMinerU"
         self.script = download.ROOT / "components.ps1"
 
-    def install(self, action, *extra, success=False):
+    def install(self, action, *extra, success=False, plan="notebook"):
         result = subprocess.run([
             "powershell.exe", "-NonInteractive", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", self.script, "-Root", self.root, "-Action", action, "-State", self.state,
-            "-Plan", "notebook", *extra,
+            "-Plan", plan, *extra,
         ], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
         self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
         state = json.loads(self.state.read_bytes())
@@ -207,6 +221,21 @@ class Components(unittest.TestCase):
         active.write_text(original)
         self.install("uninstall")
         self.assertEqual(active.read_text(), original)
+
+    def test_cloud_upgrade_is_explicit_and_never_downgrades_local(self):
+        self.base.mkdir(parents=True)
+        active = self.base / "active.json"
+        service = self.base / "s-12345678"
+        record = dict(service=str(service), cli="", serviceVersion="1.10.0", cliVersion="")
+        active.write_text(json.dumps(record))
+        self.assertEqual(self.install("install", plan="cloud")["message"], "incompatible")
+        self.assertEqual(json.loads(active.read_bytes()), record)
+        record.update(edition="cloud", caj=False, serviceVersion="1.11.0")
+        active.write_text(json.dumps(record))
+        self.assertEqual(self.install("update", plan="local")["message"], "incompatible")
+        self.assertEqual(self.install("verify", plan="cloud")["message"], "incompatible")
+        self.assertEqual(json.loads(active.read_bytes()), record)
+        self.assertFalse((self.base / "cache").exists())
 
     def test_simulated_space_and_permission_fail_before_download(self):
         source = self.script.read_text("ascii")

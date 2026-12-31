@@ -25,7 +25,7 @@ The Gemini Notebook features depend on the community CLI maintained by **Jacob B
 | [Python standalone builds](https://github.com/astral-sh/python-build-standalone) | CPython for managed Windows environments via uv · uv 托管环境的 Python 运行时 | [Licensing](https://gregoryszorc.com/docs/python-build-standalone/main/running.html) |
 | [ModelScope](https://www.modelscope.cn/) | Optional model download source · 可选的模型下载来源 | Model card and platform terms · 模型卡与平台条款 |
 
-The Windows installer uses [GPU package hashes](gpu.lock), [CLI package hashes](notebook.lock) and [model file hashes](models.sha256). It fetches the packages separately. Windows 安装器按清单核验 GPU 依赖、CLI 依赖和模型，不在 XPI 或安装包中分发这些第三方文件。
+The Windows installer uses [GPU package hashes](gpu.lock), [cloud helper hashes](cloud.lock), [CLI package hashes](notebook.lock) and [model file hashes](models.sha256). The cloud helper uses [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) for local PDF checks and [HTTPX](https://www.python-httpx.org/) for HTTP requests. Windows 安装器按清单核验 GPU、轻量版、CLI 依赖和模型，不在 XPI 或安装包中分发这些第三方文件。PDFium 与 Python 封装的许可见上游仓库，HTTPX 使用 BSD-3-Clause。
 
 See [requirements.txt](requirements.txt) for the pinned inference stack. Packages and model weights are obtained separately during setup. Upstream licensing terms apply to the respective components. Mentioning a project does not imply affiliation or endorsement.
 

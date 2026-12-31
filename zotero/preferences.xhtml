@@ -31,6 +31,7 @@
       <select id="mu-plan">
         <option value="local" data-en="Local (NVIDIA GPU + CAJ)">本地版（NVIDIA 显卡 + CAJ）</option>
         <option value="full" data-en="Local + Gemini Notebook CLI">完整版（本地版 + Gemini Notebook CLI）</option>
+        <option value="cloud" data-en="Cloud only (no GPU)">轻量云端版（无需显卡）</option>
         <option value="notebook" data-en="Gemini Notebook CLI only">仅 Gemini Notebook CLI</option>
       </select>
       <label for="mu-source" data-en="Models">模型来源</label>
@@ -38,6 +39,13 @@
         <option value="huggingface" data-en="Hugging Face (direct)">Hugging Face 直连</option>
         <option value="modelscope">ModelScope</option>
       </select>
+    </div>
+    <div id="mu-cloud-options" hidden="hidden">
+      <div class="row">
+        <input type="checkbox" id="mu-withCaj"/><label for="mu-withCaj" data-en="Include local CAJ conversion">安装本机 CAJ 转换器</label>
+        <input type="checkbox" id="mu-withNotebook"/><label for="mu-withNotebook" data-en="Include Gemini Notebook CLI">包含 Gemini Notebook CLI</label>
+      </div>
+      <p data-en="No GPU models are installed. For local parsing later, select Local and install missing components in this folder.">不安装显卡模型。以后如需本地识别，在同一目录选择本地版并安装缺失组件。</p>
     </div>
     <div class="row">
       <label for="mu-root" data-en="Install folder">安装目录</label>
@@ -63,7 +71,7 @@
     <p id="mu-progress" role="status"></p>
   </section>
   <section>
-    <h2 data-en="Local MinerU">MinerU 本地识别</h2>
+    <h2 data-en="MinerU service">MinerU 服务</h2>
     <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh" data-en="Check Service">检查服务</button>
       <button id="mu-start" disabled="disabled" data-en="Start Managed Service">启动托管服务</button>
       <button id="mu-repair" disabled="disabled" data-en="Preview Service Repair">预览服务修复</button>
@@ -84,7 +92,7 @@
   </section>
   <section>
     <h2 data-en="MinerU Cloud">MinerU 官方云端</h2>
-    <p data-en="Cloud parsing requires your confirmation before uploading files. The local service encrypts the token under your Windows account.">仅右键选择官方云端并确认后才会上传文件。Token 由本机服务用当前 Windows 账户加密保存。</p>
+    <p data-en="Cloud parsing sends uncached PDFs to MinerU after you confirm each batch. Local failures never trigger uploads. CAJ conversion runs locally. Each PDF may use paid quota and must fit within 200 MB and 200 pages. Windows encrypts the token for your account.">每批仅在主动选择云端并确认后，才将未缓存的 PDF 发给 MinerU。CAJ 在本机转换，本地识别失败不会自动上传。每份 PDF 限 200 MB、200 页，可能消耗付费额度。Token 由 Windows 用当前账户加密保存。</p>
     <div class="row">
       <input type="password" id="mu-token" class="grow" placeholder="输入新的官方 API Token" data-en-placeholder="Enter a new MinerU API token" aria-label="官方 API Token" data-en-label="MinerU API token" autocomplete="off"/>
       <button class="primary" id="mu-save-token" data-en="Save Token">保存 Token</button><button id="mu-api" data-en="Get Token">申请 Token</button>

@@ -55,12 +55,19 @@ async function componentRecord(root, name) {
   return data;
 }
 
-async function inspectComponents({ root, plan, action }, preferredCLI) {
+function includesNotebook({ plan, withNotebook }) {
+  return plan === 'notebook' || plan === 'full' || (plan === 'cloud' && withNotebook);
+}
+
+async function inspectComponents(options, preferredCLI) {
+  const { root, plan, action, withCaj } = options;
   const active = await componentRecord(root, 'active') || {};
   const previous = action === 'rollback' && await componentRecord(root, 'previous');
   const info = { active, previous };
+  info.upgrade = action === 'install' && active.edition === 'cloud' && plan !== 'notebook'
+    && (plan !== 'cloud' || (withCaj && !active.caj));
   if ((action === 'rollback' && previous && active.service !== previous.service)
-      || (plan !== 'notebook' && active.service && ['update','repair','uninstall'].includes(action))) {
+      || info.upgrade || (plan !== 'notebook' && active.service && ['update','repair','uninstall'].includes(action))) {
     info.switching = true;
     info.health = await request('/health').catch(() => null);
   }
@@ -70,25 +77,30 @@ async function inspectComponents({ root, plan, action }, preferredCLI) {
     const path = (...parts) => PathUtils.join(folder, ...parts);
     const version = (await IOUtils.readJSON(path('zotero', 'manifest.json')).catch(() => null))?.version;
     const server = await fileVersion(path('server.py')) && await fileVersion(path('.venv', 'Scripts', 'python.exe'));
-    const models = await fileVersion(path('models', 'MinerU2.5-Pro-2605-1.2B', 'model.safetensors'))
-      && await fileVersion(path('models', 'MinerU-4.5_models_torch', 'manifest.json'));
-    const caj = await fileVersion(path('.local', 'caj2pdf', 'caj2pdf.exe'));
-    info.models = !!models;
-    info.serviceOK = !!(server && models && caj);
+    const marker = await IOUtils.exists(path('.local', 'cloud-only'));
+    info.lite = active.service ? active.edition === 'cloud' : marker;
+    info.caj = !!await fileVersion(path('.local', 'caj2pdf', 'caj2pdf.exe'));
+    if (!info.lite && plan !== 'cloud') {
+      info.models = !!(await fileVersion(path('models', 'MinerU2.5-Pro-2605-1.2B', 'model.safetensors'))
+        && await fileVersion(path('models', 'MinerU-4.5_models_torch', 'manifest.json')));
+    }
+    info.serviceOK = !!(server && (info.lite ? marker && (!active.caj || info.caj) : !marker && info.models && info.caj));
     info.serviceVersion = active.serviceVersion || (server && version);
     if (!active.service && !info.serviceOK && action === 'install') {
       const health = await request('/health').catch(() => null);
-      if (health?.status === 'ok' && health.engine === 'lmdeploy' && health.scheduler?.server_version) {
+      if (health?.status === 'ok' && supportedService(health) && health.scheduler?.server_version) {
         info.serviceVersion = health.scheduler.server_version;
         info.api = health.api_version;
+        info.lite = health.engine === 'cloud';
+        info.caj = health.caj;
         info.running = info.serviceOK = true;
       }
     }
-    if (['install','repair','update'].includes(action) && !(action === 'install' && info.serviceOK)) {
+    if (plan !== 'cloud' && ['install','repair','update'].includes(action) && (info.upgrade || !(action === 'install' && info.serviceOK))) {
       info.driver = await nvidiaDriver().catch(() => '');
     }
   }
-  if (plan !== 'local') {
+  if (includesNotebook(options)) {
     info.cli = active.cli || await findCLI(notebookOptions(preferredCLI, '').path).catch(() => '');
     info.cliVersion = info.cli && await fileVersion(info.cli) ? await cliVersion(info.cli).catch(() => '') : '';
   }
@@ -101,8 +113,8 @@ function componentPlan(options, info) {
   const lines = [PathUtils.join(root, 'ZoteroMinerU')];
   const install = action === 'install';
   const replace = action === 'update' || action === 'repair';
-  const local = plan !== 'notebook', notebook = plan !== 'local';
-  const reuseService = local && install && !active.service && !!info.serviceOK;
+  const service = plan !== 'notebook', notebook = includesNotebook(options), lite = plan === 'cloud';
+  const reuseService = service && install && !active.service && !!info.serviceOK && (!!info.lite === lite);
   const cli = notebook && install && !active.cli && info.cliVersion === NLM_VERSION ? info.cli : '';
   let blocked = false;
   const block = message => { blocked = true; lines.push(message); };
@@ -119,13 +131,13 @@ function componentPlan(options, info) {
       'MinerU · ' + (previous.service || tr('停用', 'Inactive')), 'CLI · ' + (previous.cli || tr('停用', 'Inactive')));
   }
   else {
-    if (!install && !(local && active.service) && !(notebook && active.cli)) {
+    if (!install && !(service && active.service) && !(notebook && active.cli)) {
       block(tr('所选方案没有托管组件。外部安装请使用原安装工具维护。', 'No managed components selected. Maintain external installations with their original tools.'));
     }
-    else if ((replace || action === 'verify') && plan === 'full' && !(active.service && active.cli)) {
+    else if ((replace || action === 'verify') && service && notebook && !(active.service && active.cli)) {
       block(tr('请在组件方案中单选已托管的组件。', 'Select only the managed component in the Components menu.'));
     }
-    if (local) {
+    if (service) {
       const exists = active.service || info.serviceVersion || info.serviceOK;
       const state = exists ? status(info.serviceVersion, COMPONENT_VERSION, info.serviceOK) : tr('缺失', 'Missing');
       lines.push('MinerU · ' + state + (exists ? ' · ' + origin(active.service) + ' · ' + (info.serviceVersion || '?') : ''));
@@ -135,23 +147,40 @@ function componentPlan(options, info) {
         const compatible = (api === undefined || api === 1)
           && (!info.serviceVersion || Services.vc.compare(info.serviceVersion, '1.7.0') >= 0);
         if (api !== undefined) lines.push('API ' + api);
-        if (compatible && info.serviceOK) lines.push(tr('支持识别', 'Parsing supported'));
+        if (compatible && info.serviceOK) lines.push(info.lite ? tr('轻量云端版', 'Cloud only') : tr('本地版', 'Local edition'));
         if (!compatible || (replace && active.service && Services.vc.compare(info.serviceVersion, COMPONENT_VERSION) > 0)) {
           block(tr('版本不兼容，请核对插件和服务版本。', 'Incompatible versions. Check the plugin and service versions.'));
         }
-        if (!info.running) lines.push(tr('模型 · ', 'Models · ') + (info.models
+        if (info.lite) lines.push(info.caj ? tr('支持 CAJ', 'CAJ available') : tr('仅 PDF', 'PDF only'));
+        else if (!info.running && !lite) lines.push(tr('模型 · ', 'Models · ') + (info.models
           ? active.modelVersion || tr('已找到，版本待验证', 'Detected, version unverified') : tr('缺失', 'Missing')));
       }
-      if (install && info.serviceOK) lines.push(tr('复用本机服务', 'Reuse local service'));
-      if (install && active.service && !info.serviceOK) block(tr('请选择“修复”以恢复服务。', 'Choose Repair to restore the service.'));
-      if ((install && !active.service && !reuseService) || (replace && active.service)) {
+      if (active.service && lite !== !!info.lite && !info.upgrade) {
+        block(lite ? tr('已有本地版，可直接选择官方云端识别。请用本地版方案维护。', 'Local already supports cloud parsing. Choose Local to maintain this service.')
+          : tr('请选择轻量版维护，或选择“安装缺失组件”增装本地版。', 'Select Cloud only for maintenance or Install missing components to add local parsing.'));
+      }
+      if (info.upgrade && !lite) lines.push(tr('增装本地版，保留已有输出和设置。', 'Add local parsing and retain existing outputs and settings.'));
+      if (install && !info.upgrade && (reuseService || active.service && info.serviceOK)) lines.push(tr('复用本机服务', 'Reuse local service'));
+      if (install && active.service && !info.upgrade && !info.serviceOK) block(tr('请选择“修复”以恢复服务。', 'Choose Repair to restore the service.'));
+      if (install && info.running && lite !== info.lite) block(tr('已有其他版本正在运行，请在空闲时停止并重新预览。', 'Another edition is running. Stop it when idle and preview again.'));
+      const prepare = info.upgrade || (install && !active.service && !reuseService) || (replace && active.service);
+      if (lite) {
+        lines.push(tr('轻量版仅支持主动确认的官方云端识别，可能消耗额度。不会自动上传。', 'Cloud only requires confirmation for each batch and may use quota. No automatic uploads.'));
+        if (prepare) {
+          space += 1;
+          lines.push(tr('轻量服务 ', 'Cloud service ') + COMPONENT_VERSION + ' · API 1 · Python 3.12.15');
+          if (options.withCaj || active.caj) lines.push('caj2pdf 0.8.1 (GitHub)');
+        }
+        if (reuseService && options.withCaj && !info.caj) block(tr('请在原安装中添加 CAJ 转换器。', 'Add the CAJ converter to the original installation.'));
+      }
+      else if (prepare) {
         space += 20;
         lines.push(tr('服务 ', 'Service ') + COMPONENT_VERSION + ' · API 1 · Python 3.12.15 · MinerU 4.5.6 · PyTorch cu130 · caj2pdf 0.8.1 (GitHub)',
           tr('模型 ', 'Models ') + MODEL_VERSION + ' · ' + (source === 'huggingface' ? 'Hugging Face' : 'ModelScope'));
         if (replace) lines.push(tr('先校验共享模型，只补缺失或损坏的文件。', 'Verify shared models and download missing or damaged files only.'));
         if (parseFloat(info.driver) >= 580) lines.push('NVIDIA · ' + info.driver);
-        else block(tr('需要 NVIDIA 显卡与兼容 CUDA 13 的驱动（580 或更高）。仍可单装 CLI。',
-          'Requires an NVIDIA GPU with a CUDA 13 driver (580 or newer). CLI-only setup remains available.'));
+        else block(tr('需要 NVIDIA 显卡与兼容 CUDA 13 的驱动（580 或更高）。可选择轻量版或仅安装 CLI。',
+          'Requires an NVIDIA GPU with a CUDA 13 driver (580 or newer). Cloud only and CLI-only setup remain available.'));
       }
     }
     if (notebook) {
@@ -180,7 +209,7 @@ function componentPlan(options, info) {
       lines.push(tr('确认后验证候选服务，再于空闲时切换。检查失败保留原版本。', 'Confirm to check the candidate and switch when idle. Failed checks keep the previous version.'));
     }
   }
-  const reuseOnly = install && (!local || reuseService) && (!notebook || !!cli);
+  const reuseOnly = install && (!service || reuseService) && (!notebook || !!cli);
   if (!reuseOnly) lines.push(tr('安装器', 'Installer') + ' · GitHub v' + COMPONENT_VERSION);
   if (space) lines.push('uv 0.13.1 · GitHub · PyPI');
   lines.push(tr('预计新增空间约 ', 'Estimated additional space ≈ ') + space + ' GiB');
@@ -188,14 +217,20 @@ function componentPlan(options, info) {
 }
 
 function initComponents(root, field, bind, show, save) {
-  const controls = ['plan','source','root','action','folder','detect','browse','auto','language','repair'];
+  const optional = ['withCaj','withNotebook'];
+  const controls = ['plan','source','root','action','folder','detect','browse','auto','language','repair', ...optional];
   const prefs = ['root','plan','source'];
   field('root').value = setting('root') || Services.env.get('LOCALAPPDATA');
   for (const k of ['plan','source']) if ([...field(k).options].some(o => o.value === setting(k))) field(k).value = setting(k);
+  for (const k of optional) field(k).checked = setting(k) === true;
   let preview;
   function updateControls() {
-    field('source').disabled = field('plan').value === 'notebook' || ['uninstall','rollback','verify'].includes(field('action').value);
+    const lite = field('plan').value === 'cloud';
+    const maintenance = ['uninstall','rollback','verify'].includes(field('action').value);
+    field('source').disabled = lite || field('plan').value === 'notebook' || maintenance;
     field('plan').disabled = field('action').value === 'rollback';
+    field('cloud-options').hidden = !lite || field('plan').disabled;
+    field('withCaj').disabled = maintenance;
     field('start').disabled = !setting('service');
     field('repair').disabled = !setting('serviceRoot');
   }
@@ -204,20 +239,23 @@ function initComponents(root, field, bind, show, save) {
     field('confirm').disabled = true;
     updateControls();
     show('versions', 'XPI ' + COMPONENT_VERSION + ' · ' + tr('服务目标 ', 'Service target ') + COMPONENT_VERSION
-      + ' (API 1) · ' + tr('模型 ', 'Models ') + MODEL_VERSION + ' · CLI ' + NLM_VERSION);
+      + ' (API 1)' + (field('plan').value === 'cloud' ? '' : tr(' · 模型 ', ' · Models ') + MODEL_VERSION) + ' · CLI ' + NLM_VERSION);
     show('preview', tr('未检测', 'Not checked yet'));
     show('progress', '');
   }
-  for (const k of [...prefs,'action']) field(k).onchange = reset;
+  for (const k of [...prefs,...optional,'action']) field(k).onchange = reset;
   field('root').oninput = reset;
-  field('repair').onclick = () => {
+  bind('repair', 'health', async () => {
     field('root').value = setting('serviceRoot');
     field('action').value = 'repair';
-    field('plan').value = 'local';
+    const active = await componentRecord(setting('serviceRoot'), 'active');
+    field('plan').value = active?.edition === 'cloud' ? 'cloud' : 'local';
+    field('withNotebook').checked = false;
+    field('withCaj').checked = !!active?.caj;
     reset();
     field('detect').focus();
     field('detect').click();
-  };
+  });
   bind('folder', 'progress', async () => {
     const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs');
     const picker = new FilePicker();
@@ -229,6 +267,8 @@ function initComponents(root, field, bind, show, save) {
   });
   const choices = () => ({
     root: componentRoot(field('root').value), plan: field('plan').value,
+    withCaj: !field('cloud-options').hidden && !field('withCaj').disabled && field('withCaj').checked,
+    withNotebook: !field('cloud-options').hidden && field('withNotebook').checked,
     source: field('source').value, action: field('action').value
   });
   bind('detect', 'progress', async () => {
@@ -280,6 +320,9 @@ function initComponents(root, field, bind, show, save) {
       if (!result.ok) throw new Error(result.step === 'cancelled' ? tr('已取消。', 'Canceled.') :
         tr('操作失败。', 'Operation failed. ') + (labels[result.message] || ''));
       for (const k of prefs) save(k, options[k]);
+      if (options.plan === 'cloud' && options.action === 'install') {
+        for (const k of optional) save(k, options[k]);
+      }
       const rollback = options.action === 'rollback';
       if (rollback || options.plan !== 'notebook') {
         if (result.service || options.root.toLowerCase() === setting('serviceRoot').toLowerCase()) {
@@ -287,7 +330,7 @@ function initComponents(root, field, bind, show, save) {
           save('serviceRoot', result.service ? options.root : '');
         }
       }
-      if (rollback || options.plan !== 'local') {
+      if (rollback || includesNotebook(options)) {
         if (result.cli || setting('path').toLowerCase().startsWith(PathUtils.join(options.root, 'ZoteroMinerU').toLowerCase() + '\\')) {
           field('path').value = result.cli || '';
           save('path', field('path').value);
@@ -295,7 +338,7 @@ function initComponents(root, field, bind, show, save) {
       }
       let msg = tr('操作完成。', 'Done.');
       if (result.service && options.plan !== 'notebook') msg += tr(' 识别时会自动启动托管服务。', ' Managed service starts on demand.');
-      if (result.cli && options.plan !== 'local') msg += tr(' 登录请点击“登录 Google 账号”。', ' To sign in, click Sign in to Google.');
+      if (result.cli && includesNotebook(options)) msg += tr(' 登录请点击“登录 Google 账号”。', ' To sign in, click Sign in to Google.');
       show('progress', msg);
     }
     catch (error) { show('progress', error.message, true); }

@@ -475,6 +475,12 @@ async function qaFiles(window, root, check) {
     credentials = original.credentials;
     request = async () => ({status:'ok',scheduler:{}});
     check((await error(credentials({cloud:true}))).includes('不支持官方云端'), 'F65', '旧服务不可静默改用其他方式');
+    let posts = 0;
+    credentials = async batch => { batch.edition = 'cloud'; return 'synthetic'; };
+    request = async () => { posts++; throw new Error('unexpected upload'); };
+    await run(window, [changedSource], 'recognize');
+    check(!posts && !linked(changedSource), 'F70', '轻量版选择本地识别不发云端任务');
+    credentials = original.credentials;
     Zotero.Prefs.set('mineruLocal.language', 'en');
     const popup = window.document.createXULElement('menupopup');
     Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {

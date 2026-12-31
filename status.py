@@ -14,7 +14,8 @@ def identity(root):
 
 
 def check_health(info, root):
-    if not isinstance(info, dict) or info.get("engine") != "lmdeploy":
+    if not isinstance(info, dict) or (info.get("engine") != "lmdeploy" and not (
+            info.get("engine") == "cloud" and info.get("edition") == "cloud" and info.get("api_version") == 1)):
         raise ValueError("18765 端口已被其他程序占用。")
     if info.get("status") == "stopping":
         raise ValueError("本机服务正在停止，请稍后重试。")
@@ -41,9 +42,10 @@ def service_build():
 
 
 def describe(data):
-    if data.get("engine") != "lmdeploy" or data.get("status") not in ("ok", "stopping"):
+    if data.get("engine") not in ("lmdeploy", "cloud") or data.get("status") not in ("ok", "stopping"):
         raise ValueError("端口响应不属于预期的 MinerU 服务。")
-    lines = [f'Zotero MinerU  ·  {data["gpu"]}  ·  LMDeploy']
+    light = data["engine"] == "cloud"
+    lines = ["Zotero MinerU  ·  轻量云端" if light else f'Zotero MinerU  ·  {data["gpu"]}  ·  LMDeploy']
     if "api_version" in data:
         seconds = data["service_idle_seconds"]
         idle = f"{seconds} 秒后退出" if seconds else "保持运行"
@@ -58,7 +60,9 @@ def describe(data):
     state = "正在停止" if data["status"] == "stopping" else ("空闲" if data["idle"] else "忙碌")
     version = "与项目一致" if data["build"] == service_build() else "与项目不同，请在空闲时重启"
     scheduler = data.get("scheduler")
-    if scheduler:
+    if light:
+        lines.append(f'服务 {scheduler["server_version"]}  ·  CAJ 转换器' + ("已安装" if data["caj"] else "未安装"))
+    elif scheduler:
         memory = scheduler["memory"]
         reason = scheduler.get("reason")
         lines.append(f'服务 {scheduler.get("server_version", "旧版")}  ·  调度 {scheduler["mode"]}  ·  '

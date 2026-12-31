@@ -78,6 +78,40 @@ async function qaComponents(get, w, check, waitFor) {
       'P10', '旧服务须手动停止，有任务或活动客户端时不能切换服务');
     check(componentPlan({ ...options, action: 'install' }, { ...current, active: { apiVersion: 2, service: root } }).blocked,
       'P11', '不复用不兼容 API 的托管服务');
+    choose('action', 'install');
+    choose('plan', 'cloud');
+    findCLI = async () => '';
+    const lite = await preview();
+    check(get('source').disabled && !get('cloud-options').hidden && !get('confirm').disabled && calls === 3
+      && lite.includes('1 GiB') && !/PyTorch|caj2pdf|Notebook|Hugging Face/.test(lite) && lite.includes('不会自动上传'),
+      'P12', '轻量版不检查显卡，不安装 GPU、CLI 或 CAJ，提示需逐批确认');
+    get('withNotebook').click();
+    get('withCaj').click();
+    const extra = await preview();
+    check(extra.includes('2 GiB') && extra.includes('caj2pdf') && extra.includes(NLM_VERSION) && calls === 3,
+      'P13', '额外勾选 CAJ 与 CLI，不检测 GPU');
+    const service = PathUtils.join(root, 'ZoteroMinerU', 's-1234abcd');
+    for (const parts of [['.local','cloud-only'], ['server.py'], ['.venv','Scripts','python.exe']]) {
+      const file = PathUtils.join(service, ...parts);
+      await IOUtils.makeDirectory(PathUtils.parent(file), { createAncestors: true, ignoreExisting: true });
+      await IOUtils.writeUTF8(file, 'synthetic');
+    }
+    await IOUtils.writeJSON(PathUtils.join(root, 'ZoteroMinerU', 'active.json'), {
+      service, edition: 'cloud', caj: false, cli: '', apiVersion: 1, serviceVersion: COMPONENT_VERSION
+    });
+    get('withNotebook').click();
+    check((await preview()).includes('caj2pdf') && !get('confirm').disabled && calls === 3,
+      'P14', '可给已装轻量版增装 CAJ');
+    get('withCaj').click();
+    check((await preview()).includes('复用本机服务') && !get('confirm').disabled && calls === 3,
+      'P15', '已装轻量版无需本地模型');
+    driver = '581.10';
+    choose('plan', 'local');
+    const upgrade = await preview();
+    check(upgrade.includes('增装本地版') && upgrade.includes('20 GiB') && !get('confirm').disabled && calls === 4,
+      'P16', '从轻量版增装本地版保留输出并预检显卡');
+    check(componentPlan({ ...options, action: 'install', plan: 'cloud' }, current).blocked,
+      'P17', '不允许以轻量版覆盖托管本地版');
   }
   finally {
     ({ request, nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
@@ -117,6 +151,13 @@ async function qaIdleExit(get, check, waitFor) {
     await press('apply');
     check(sent.service_idle_seconds === 300 && sent.idle_seconds === 300 && sent.reserve_mib === 5120,
       'S18', '退出策略与原有调度选项共存');
+    Object.assign(info, { engine: 'cloud', edition: 'cloud', gpu: 'Cloud only', caj: false });
+    await press('refresh');
+    check(get('tier').disabled && get('reserve').disabled && get('idle').disabled && get('agentero-apply').disabled
+      && !get('exit').disabled && get('health').textContent.includes('仅 PDF'), 'S20', '轻量版禁用 GPU 和 Agentero 设置');
+    get('exit').value = '600';
+    await press('apply');
+    check(sent.service_idle_seconds === 600 && Object.keys(sent).length === 2, 'S21', '轻量版仅下发服务退出策略');
     info.api_version = 2;
     await press('refresh');
     check(get('exit').disabled && get('apply').disabled && get('health').dataset.error === 'true',
@@ -167,9 +208,26 @@ async function qaSettings(window, check) {
     get('apply').click();
     await waitFor(() => get('health').textContent.includes('已保存'), 'save control');
     check(true,'S05','调度参数校验和保存');
-    get('token').value = 'synthetic-cloud-secret';
-    get('save-token').click();
-    await waitFor(() => get('cloud').textContent.includes('已加密保存'), 'write token');
+    const service = PathUtils.join(fixture.root, 'cloud-test');
+    const original = { request, startManagedService };
+    let starts = 0;
+    try {
+      const info = { ...await request('/health'), engine: 'cloud', edition: 'cloud', gpu: 'Cloud only',
+        api_version: 1, install_id: 'test' };
+      await IOUtils.makeDirectory(PathUtils.join(service, '.local'), { createAncestors: true });
+      await IOUtils.writeUTF8(PathUtils.join(service, '.local', 'installation-id'), info.install_id);
+      Zotero.Prefs.set('mineruLocal.service', service);
+      request = async () => { if (starts) return info; throw new OfflineError('offline'); };
+      startManagedService = async () => { starts++; return info; };
+      get('token').value = 'synthetic-cloud-secret';
+      get('save-token').click();
+      await waitFor(() => get('cloud').textContent.includes('已加密保存'), 'write token');
+      check(starts === 1, 'S22', '首次保存 Token 时按需启动轻量服务，连接本机替身');
+    }
+    finally {
+      ({ request, startManagedService } = original);
+      Zotero.Prefs.set('mineruLocal.service', '');
+    }
     check(!get('token').value && get('token').type === 'password', 'S06', '令牌输入掩码，提交后清空');
     get('profile').value = 'synthetic-qa';
     get('format').value = 'pdf';

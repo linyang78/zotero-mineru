@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
 import httpx
+from httpx import TimeoutException
 
 API = "https://mineru.net/api/v4"
 KEY = Path.home() / ".mineru-local" / "cloud.dpapi"
@@ -176,6 +177,7 @@ def recognize_cloud(pdf, pages, dest, progress):
                     raise CloudError("云端 PDF 上传失败，请检查网络。")
             deadline = time.monotonic() + 1200
             while time.monotonic() < deadline:
+                progress("查询云端进度")
                 data = _api(client, token, "/extract-results/batch/" + batch)
                 results = data.get("extract_result", [])
                 if (data.get("batch_id", batch) != batch or not isinstance(results, list) or len(results) > 1):
@@ -201,11 +203,14 @@ def recognize_cloud(pdf, pages, dest, progress):
                     if not response.is_success:
                         raise CloudError("云端结果下载失败。")
                     for chunk in response.iter_bytes(1024**2):
+                        progress("下载并校验云端结果")
                         if archive.tell() + len(chunk) > MAX_RESULT:
                             raise CloudError("云端结果包过大。")
                         archive.write(chunk)
                 _unpack(archive, dest)
             (dest / "cloud.json").write_text(json.dumps({"provider":"mineru.net", "model":"vlm", "pages":pages}))
+    except TimeoutException:
+        raise CloudError("官方 API 请求超时，请先核对云端记录，避免重复提交。") from None
     except httpx.HTTPError:
         raise CloudError("官方 API 网络请求失败，请先核对云端记录，避免重复提交。") from None
     except (BadZipFile, UnicodeError, OSError, NotImplementedError):

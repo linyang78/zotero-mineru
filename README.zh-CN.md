@@ -10,6 +10,8 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 
 在 Zotero 中打开 **编辑 → 设置 → MinerU**，也可以点击 **工具 → MinerU 与 Gemini Notebook 设置…** 直接进入同一页。
 
+**没有 NVIDIA 显卡**，可从 1.11.0 起选择轻量云端版，约需 1 GiB。它仅安装本机辅助服务，不需要 Torch、CUDA 或模型。CAJ 转换器和 Gemini Notebook CLI 可另选。保存自己的官方 Token 后，明确选择右键的官方云端识别并确认清单。本地任务和 Agentero 不会转为云端。日后可在同一目录增装本地版，原有结果和链接保留。
+
 1. 在 **Windows 组件管理** 选择长期保留的本机目录。NVIDIA 显卡用户可选本地版（含 CAJ）或完整版（另含 Gemini Notebook CLI）。只上传已有 Markdown 或 PDF 可单装 CLI，无需显卡。本地版预计需 20 GiB，CLI 约 1 GiB，另请为下载、结果和旧版留出空间。
 2. 点 **检测并预览**，查看版本、来源、目标和已有程序。检测不下载。点 **确认执行** 后，插件按内置 SHA-256 校验对应版本的 Windows 安装包，再运行 PowerShell 安装器。无需预装 Git、Python 或 uv。
 3. 模型默认从 Hugging Face 直连下载，可手动选择 ModelScope 重试。取消可能要等当前下载步骤结束。重新执行计划会复用校验通过的文件，未完成的模型可续传。
@@ -44,6 +46,8 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 3. 本地 Advanced 和官方 VLM 共用一份结果、图片和 Zotero 链接。已有结果时切换模式会直接复用，保留人工修改。两种模式都不自动向另一端重试。原有本地 Standard 对比档的独立缓存保留。Agentero 和 Gemini Notebook 补识别默认只请求本地，可直接使用同一份已有结果。
 
 云端同样经过本机服务，使用独立的两路网络队列，不需要加载 GPU。暂停队列和让出 GPU 仅控制本地推理，不能撤回已发出的请求。详情见 [官方云端说明](docs/cloud.md)。
+
+可用 **工具 → 停止 MinerU 云端批次** 停止后续上传，并请求取消本机等待。已发送的文档仍可能在云端处理和计费，重试前请先查官网任务。
 
 ### 更新与只读检查
 

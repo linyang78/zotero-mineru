@@ -20,6 +20,40 @@ def tearDownModule():
 
 @unittest.skipUnless(sys.platform == "win32", "Windows desktop")
 class CloudPickerTests(unittest.TestCase):
+    def test_lightweight_requires_explicit_selection_and_confirmation(self):
+        import desktop
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / ".local").mkdir()
+        (folder / ".local/cloud-only").touch()
+        self.enterContext(patch.object(desktop, "__file__", str(folder / "desktop.py")))
+        self.enterContext(patch("desktop.tk.Tk", return_value=root))
+        self.enterContext(patch.object(root, "mainloop"))
+        self.enterContext(patch("desktop.SchedulerPanel"))
+        self.enterContext(patch("desktop.filedialog.askopenfilenames", return_value=["C:/synthetic.pdf"]))
+        self.enterContext(patch("desktop.cloud.configured", return_value=True))
+        self.enterContext(patch("desktop.threading.Thread", side_effect=lambda target, **kw: Mock(start=target)))
+        self.enterContext(patch("desktop.messagebox.showinfo"))
+        confirm = self.enterContext(patch("desktop.messagebox.askokcancel", side_effect=[False, True]))
+        batch = self.enterContext(patch("desktop.batch", return_value=0))
+        desktop.main(language="en")
+        body, = root.winfo_children()
+        _, bar = [c for c in body.winfo_children() if isinstance(c, ttk.Frame)]
+        buttons = {c["text"]:c for c in bar.winfo_children() if isinstance(c, ttk.Button)}
+        mode = next(c for c in bar.winfo_children() if isinstance(c, ttk.Combobox))
+        buttons["Add files"].invoke()
+        buttons["Start"].invoke()
+        confirm.assert_not_called()
+        mode.current(1)
+        buttons["Start"].invoke()
+        batch.assert_not_called()
+        buttons["Start"].invoke()
+        self.assertEqual(batch.call_args.args[1], "advanced")
+        self.assertEqual(batch.call_args.kwargs, {"provider":"cloud"})
+        root.update()
+
     def test_local_default_and_cloud_confirmation(self):
         import desktop
         root = tk.Tk()

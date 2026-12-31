@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+import caj
 import cloud
 from scheduler import Document, Scheduler
 
@@ -20,6 +21,7 @@ Tier = Literal["advanced", "standard"]
 Priority = Literal["interactive", "normal", "batch"]
 MAX_BYTES = 512 * 1024**2
 BUFFER_BYTES = 8 * 1024**2
+CANCELLED = "已取消本地等待。已上传的云端任务可能继续计费，请在官网核对。"
 
 
 def prepare_cuda():
@@ -111,6 +113,7 @@ class Jobs:
         self.preparing = 0
         self.scheduler = Scheduler(self, **options)
         self.cloud_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mineru-cloud")
+        self.cloud_tasks = {}
 
     def shutdown(self):
         self.cloud_pool.shutdown(wait=True)
@@ -138,6 +141,22 @@ class Jobs:
     def lookup(self, job_id):
         with self.lock:
             return self._snapshot(self.jobs[job_id])
+
+    def cancel(self, job_id):
+        with self.scheduler.changed:
+            state = self.jobs[job_id]
+            if job_id not in self.cloud_tasks:
+                raise ValueError("只能取消尚未完成的云端任务。")
+            future, temp = self.cloud_tasks[job_id]
+            if future.cancel():
+                del self.cloud_tasks[job_id]
+                temp.cleanup()
+                state.pop("wait_reason", None)
+                state.update(status="error", error=CANCELLED, cancelled=True)
+                self.scheduler.changed.notify_all()
+            else:
+                state.update(cancel_requested=True, wait_reason="正在取消")
+            return self._snapshot(state)
 
     def _reuse(self, job_id, dest, priority, provider):
         prev = self.jobs.get(job_id)
@@ -190,6 +209,11 @@ class Jobs:
         with self.lock:
             if existing := self._reuse(job_id, dest, priority, provider):
                 return existing
+        if self.scheduler.cloud_only:
+            if provider != "cloud":
+                raise ValueError("轻量版不支持本地识别，请安装本地版或明确选择官方云端。")
+            if ext == ".caj" and not caj.CONVERTER.is_file():
+                raise ValueError("请先安装 CAJ 转换器。")
         if provider == "cloud" and not cloud.configured():
             raise ValueError("请先在 desktop.cmd 中设置 MinerU 官方 API Token。")
 
@@ -211,7 +235,8 @@ class Jobs:
                     state = dict(id=job_id, markdown=None, error=None, status="queued", cached=False)
                     if provider == "cloud":
                         state.update(provider="cloud", wait_reason="等待云端提交")
-                        self.cloud_pool.submit(self._cloud_job, state, temp, source, dest)
+                        future = self.cloud_pool.submit(self._cloud_job, state, temp, source, dest)
+                        self.cloud_tasks[job_id] = future, temp
                     else:
                         self.scheduler.enqueue(Document(state, temp, source, dest, tier, priority))
                     self.jobs[job_id] = state
@@ -225,6 +250,8 @@ class Jobs:
     def _cloud_job(self, state, temp, source, dest):
         def progress(message):
             with self.lock:
+                if state.get("cancel_requested"):
+                    raise cloud.CloudError(CANCELLED)
                 state.update(status="running", wait_reason=message)
 
         started = time.monotonic()
@@ -238,7 +265,11 @@ class Jobs:
                 with self.lock:
                     state["pages"] = pages
                 cloud.recognize_cloud(pdf, pages, result, progress)
-                self.publish(result, dest)
+                # Serialize the final cancellation check with committing the new files.
+                with self.lock:
+                    if not state.get("cancel_requested"):
+                        self.publish(result, dest)
+                        self.cloud_tasks.pop(state["id"])
             final = dict(status="done", markdown=str(dest / "paper.md"),
                          seconds=round(time.monotonic() - started, 2))
         except cloud.CloudError as exc:
@@ -247,6 +278,9 @@ class Jobs:
             # Never surface a signed URL or token through errors or logs.
             final = dict(status="error", error="云端处理失败，请核对文件、网络及官方任务记录。")
         with self.scheduler.changed:
+            self.cloud_tasks.pop(state["id"], None)
+            if state.pop("cancel_requested", False):
+                final = dict(status="error", error=CANCELLED, cancelled=True)
             state.pop("wait_reason", None)
             state.update(final)
             self.scheduler.changed.notify_all()

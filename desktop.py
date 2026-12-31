@@ -106,6 +106,18 @@ class SchedulerPanel:
         self.last = info, error
         t = self.language
         self.state = state = info.get("scheduler") or {}
+        if info.get("edition") == "cloud":
+            for button in self.buttons:
+                button.state(["disabled"])
+            self.title.config(text=t("轻量云端", "Cloud only") + " · v" + state["server_version"])
+            self.pause.config(text=t("暂停队列", "Pause queue"))
+            self.meter.config(value=0)
+            self.memory.config(text=t("本机不加载 GPU 模型。", "No GPU models are loaded."))
+            self.service.config(text=t("准备 {preparing}    排队 {queued}    运行 {running}",
+                                       "Preparing {preparing}    Queued {queued}    Running {running}").format(**info["queue"]))
+            self.activity.config(text=t("Token 已配置", "Token configured") if info["cloud"]["configured"]
+                                 else t("请配置官方 API Token。", "Set your MinerU API token."))
+            return
         for button in self.buttons:
             button.state(["!disabled" if state else "disabled"])
         self.pause.config(text=t("继续识别", "Resume") if state.get("paused") else t("暂停队列", "Pause queue"))
@@ -250,6 +262,7 @@ def main(language=None):
     description = ttk.Label(body, foreground="#536881", wraplength=825)
     description.pack(anchor="w", pady=(4, 12))
     panel = SchedulerPanel(root, body, t)
+    lightweight = (Path(__file__).resolve().parent / ".local/cloud-only").is_file()
     bar = ttk.Frame(body)
     bar.pack(fill="x", pady=(0, 14))
     rows, outputs, states = {}, {}, {}
@@ -298,7 +311,10 @@ def main(language=None):
         if not rows:
             return messagebox.showinfo(t("论文识别", "Paper recognition"),
                                        t("请先添加文件或文件夹。", "Add files or a folder first."))
-        remote = tier.current() == 2
+        if lightweight and tier.current() == 0:
+            return messagebox.showinfo(t("选择识别方式", "Select a mode"),
+                                       t("如需上传，请明确选择官方云端。", "Select MinerU Cloud to enable uploads."))
+        remote = lightweight or tier.current() == 2
         if remote:
             if not cloud.configured():
                 set_token()
@@ -317,7 +333,7 @@ def main(language=None):
         for path, row in rows.items():
             states[path] = "未提交"
             tree.item(row, values=(path.name, t.message(states[path])))
-        mode = "standard" if tier.current() == 1 else "advanced"
+        mode = "standard" if not remote and tier.current() == 1 else "advanced"
         if remote:
             show(status, "正在连接本机服务，使用 MinerU 官方云端…", "Connecting to the local service for MinerU Cloud…")
         else:
@@ -404,8 +420,13 @@ def main(language=None):
             "Local processing keeps files on this PC. Cloud mode sends PDFs to MinerU. GPU controls apply only to local processing."))
         for labels, button in buttons.items():
             button.config(text=t(*labels))
-        tier.config(values=t(("本地 · 高精度  Advanced", "本地 · 均衡  Standard", "官方云端 · VLM"),
-                             ("Local · Advanced", "Local · Standard", "MinerU Cloud · VLM")))
+        if lightweight:
+            description.config(text=t("轻量版仅使用官方云端。确认后上传未缓存的 PDF，限 200 页、200 MB，可能消耗额度。",
+                "Cloud only. Confirm to send uncached PDFs to MinerU. Limit 200 pages and 200 MB per file. Quotas apply."))
+            tier.config(values=t(("请选择识别方式", "官方云端 · VLM"), ("Select a mode", "MinerU Cloud · VLM")))
+        else:
+            tier.config(values=t(("本地 · 高精度  Advanced", "本地 · 均衡  Standard", "官方云端 · VLM"),
+                                 ("Local · Advanced", "Local · Standard", "MinerU Cloud · VLM")))
         tier.current(index)
         tree.heading("file", text=t("文档", "Document"), anchor="w")
         tree.heading("state", text=t("进度与结果", "Progress and results"), anchor="w")

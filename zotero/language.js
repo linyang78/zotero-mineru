@@ -28,6 +28,14 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '轻量云端': 'Cloud only',
+  '查询云端进度': 'Checking cloud progress',
+  '轻量版不支持 GPU 调度。': 'GPU controls require the local edition.',
+  '官方 API 请求超时，请先核对云端记录，避免重复提交。': 'Cloud request timed out. Check the remote task before retrying.',
+  '正在取消': 'Canceling',
+  '请先安装 CAJ 转换器。': 'Install the CAJ converter first.',
+  '轻量版不支持本地识别，请安装本地版或明确选择官方云端。': 'Install the GPU service or select MinerU Cloud explicitly.',
+  '已取消本地等待。已上传的云端任务可能继续计费，请在官网核对。': 'Stopped waiting locally. Check MinerU for uploaded jobs that may still be billed.',
   '休眠': 'Sleeping',
   '暂停': 'Paused',
   '释放中': 'Releasing VRAM',

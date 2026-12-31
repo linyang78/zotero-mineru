@@ -80,9 +80,11 @@ def probe(root, version, scratch):
     if not legacy and not expected:
         raise UpdateError("incompatible")
     token = secrets.token_urlsafe(32)
+    cloud = (root / ".local/cloud-only").is_file()
     jobs = server.Jobs(scratch / "outputs", config_path=root / ".local" / "scheduler.json")
     options = {} if legacy else {"install_id": expected}
-    app = server.create_app(jobs, token, jobs.scheduler.monitor.name, **options)
+    gpu = "Cloud only" if cloud else jobs.scheduler.monitor.name
+    app = server.create_app(jobs, token, gpu, **options)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         config = uvicorn.Config(app, access_log=False, proxy_headers=False, log_level="error")
@@ -102,6 +104,8 @@ def probe(root, version, scratch):
                         or data.get("scheduler", {}).get("server_version") != version):
                     raise UpdateError("probe")
                 if not legacy and (data.get("api_version") != 1 or data.get("install_id") != expected):
+                    raise UpdateError("incompatible")
+                if data.get("engine") != ("cloud" if cloud else "lmdeploy") or (cloud and "torch" in sys.modules):
                     raise UpdateError("incompatible")
                 if (request(conn, "/jobs/test")[0] != 401
                         or request(conn, "/jobs/test", token=token)[0] != 404):

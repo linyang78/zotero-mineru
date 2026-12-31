@@ -26,6 +26,9 @@ async function findCLI(path) {
 
 async function saveServiceSettings(route, body) {
   const token = await credentials();
+  if (route === '/settings/cloud-token' && !(await validateService(await request('/health'))).cloud?.token_setup) {
+    throw new Error(tr('保存 Token 需要本机服务 1.7.0 或更高版本。', 'Saving a token requires local service 1.7.0 or later.'));
+  }
   const xhr = await Zotero.HTTP.request('POST', SERVICE + route, {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': route === '/control' ? 'application/json' : 'text/plain' },
     body, logBodyLength: 0, responseType: 'json', successCodes: false,
@@ -74,7 +77,13 @@ async function initPreferences(root) {
     const info = await validateService(await request('/health'));
     const s = info.scheduler;
     if (info.status !== 'ok') throw new Error(tr('服务暂不可用，请检查 start.cmd。', 'Service unavailable. Check start.cmd.'));
-    const status = [tr('已连接', 'Connected'), info.gpu, s?.server_version && 'v' + s.server_version, serviceText(s?.mode)];
+    const lite = info.engine === 'cloud';
+    const status = [tr('已连接', 'Connected'), s?.server_version && 'v' + s.server_version];
+    field('tier').disabled = field('agentero-apply').disabled = lite;
+    if (lite) {
+      status.push(tr('轻量云端版', 'Cloud only'), info.caj ? tr('支持 CAJ', 'CAJ available') : tr('仅 PDF', 'PDF only'));
+    }
+    else status.push(info.gpu, serviceText(s?.mode));
     if (info.api_version === 1) {
       status.push('API 1');
       if (Number.isInteger(info.clients)) status.push(tr('活动客户端 ', 'Active clients ') + info.clients);
@@ -89,7 +98,8 @@ async function initPreferences(root) {
         'Idle exit is unavailable on this older service. Once idle, run stop.cmd in its folder before upgrading.'));
     }
     show('health', status.filter(Boolean).join(' · '));
-    if (s) {
+    if (lite) field('apply').disabled = field('exit').disabled;
+    else if (s) {
       if (!keepInputs || !field('idle').value) field('idle').value = s.idle_seconds;
       if (!keepInputs || !field('reserve').value) field('reserve').value = s.reserve_mib;
       for (const key of ['idle','reserve','apply']) field(key).disabled = false;
@@ -104,10 +114,14 @@ async function initPreferences(root) {
     await refresh();
   });
   bind('apply', 'health', async () => {
-    const idle = field('idle').valueAsNumber, reserve = field('reserve').valueAsNumber;
-    if (!Number.isInteger(idle) || idle < 30 || idle > 3600 || !Number.isInteger(reserve)
-        || reserve < 4096 || reserve > 16384) throw new Error(tr('请设置 30–3600 秒和 4096–16384 MiB 的整数。', 'Use whole numbers from 30 to 3600 seconds and 4096 to 16384 MiB.'));
-    const options = { action:'configure', idle_seconds:idle, reserve_mib:reserve };
+    const options = { action:'configure' };
+    if (!field('idle').disabled) {
+      const idle = field('idle').valueAsNumber, reserve = field('reserve').valueAsNumber;
+      if (!Number.isInteger(idle) || idle < 30 || idle > 3600 || !Number.isInteger(reserve)
+          || reserve < 4096 || reserve > 16384) throw new Error(tr('请设置 30–3600 秒和 4096–16384 MiB 的整数。', 'Use whole numbers from 30 to 3600 seconds and 4096 to 16384 MiB.'));
+      options.idle_seconds = idle;
+      options.reserve_mib = reserve;
+    }
     if (!field('exit').disabled) {
       const seconds = field('exit').valueAsNumber;
       if (seconds !== 0 && (!Number.isInteger(seconds) || seconds < 300 || seconds > 86400)) {
@@ -122,7 +136,6 @@ async function initPreferences(root) {
     const value = field('token').value.trim();
     field('token').value = '';
     if (!value) throw new Error(tr('请输入 Token。', 'Enter a token.'));
-    if (!(await request('/health')).cloud?.token_setup) throw new Error(tr('请先启动 1.7.0 或更高版本的本机服务。', 'Start local service 1.7.0 or later first.'));
     const result = await saveServiceSettings('/settings/cloud-token', value);
     if (!result?.configured) throw new Error(tr('未确认保存，请检查服务。', 'Save unconfirmed. Check the local service.'));
     show('cloud', tr('Token 已加密保存，未上传文件。', 'Token encrypted and saved. No files uploaded.'));
