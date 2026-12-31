@@ -70,11 +70,25 @@ async function initPreferences(root) {
   field('tier').value = setting('tier') === 'standard' ? 'standard' : 'advanced';
   field('tier').onchange = () => save('tier', field('tier').value);
   async function refresh(keepInputs = false) {
-    for (const key of ['idle','reserve','apply']) field(key).disabled = true;
-    const info = await request('/health');
+    for (const key of ['idle','reserve','apply','exit']) field(key).disabled = true;
+    const info = await validateService(await request('/health'));
     const s = info.scheduler;
     if (info.status !== 'ok') throw new Error(tr('服务暂不可用，请检查 start.cmd。', 'Service unavailable. Check start.cmd.'));
-    show('health', tr('已连接 · ', 'Connected · ') + info.gpu + (s ? ' · v' + s.server_version + ' · ' + serviceText(s.mode) : ''));
+    const status = [tr('已连接', 'Connected'), info.gpu, s?.server_version && 'v' + s.server_version, serviceText(s?.mode)];
+    if (info.api_version === 1) {
+      status.push('API 1');
+      if (Number.isInteger(info.clients)) status.push(tr('活动客户端 ', 'Active clients ') + info.clients);
+      if (Number.isInteger(info.service_idle_seconds)) {
+        field('exit').disabled = false;
+        if (!keepInputs || !field('exit').value) field('exit').value = info.service_idle_seconds;
+      }
+    }
+    else {
+      field('exit').value = '';
+      status.push(tr('旧版服务不支持闲置退出。升级前请等到空闲，再运行原目录的 stop.cmd。',
+        'Idle exit is unavailable on this older service. Once idle, run stop.cmd in its folder before upgrading.'));
+    }
+    show('health', status.filter(Boolean).join(' · '));
     if (s) {
       if (!keepInputs || !field('idle').value) field('idle').value = s.idle_seconds;
       if (!keepInputs || !field('reserve').value) field('reserve').value = s.reserve_mib;
@@ -85,16 +99,23 @@ async function initPreferences(root) {
   }
   bind('refresh', 'health', refresh);
   bind('start', 'health', async () => {
+    show('health', tr('正在启动托管服务…', 'Starting managed service…'));
     await startManagedService();
-    show('health', tr('已请求启动服务，稍后可点击“检查服务”。', 'Startup requested. Check the service again shortly.'));
-    await Zotero.Promise.delay(2000);
-    await refresh(true);
+    await refresh();
   });
   bind('apply', 'health', async () => {
     const idle = field('idle').valueAsNumber, reserve = field('reserve').valueAsNumber;
     if (!Number.isInteger(idle) || idle < 30 || idle > 3600 || !Number.isInteger(reserve)
         || reserve < 4096 || reserve > 16384) throw new Error(tr('请设置 30–3600 秒和 4096–16384 MiB 的整数。', 'Use whole numbers from 30 to 3600 seconds and 4096 to 16384 MiB.'));
-    await saveServiceSettings('/control', JSON.stringify({ action:'configure', idle_seconds:idle, reserve_mib:reserve }));
+    const options = { action:'configure', idle_seconds:idle, reserve_mib:reserve };
+    if (!field('exit').disabled) {
+      const seconds = field('exit').valueAsNumber;
+      if (seconds !== 0 && (!Number.isInteger(seconds) || seconds < 300 || seconds > 86400)) {
+        throw new Error(tr('闲置退出请填 0 或 300–86400 的整数。', 'Use 0 or a whole number from 300 to 86400 for idle exit.'));
+      }
+      options.service_idle_seconds = seconds;
+    }
+    await saveServiceSettings('/control', JSON.stringify(options));
     show('health', tr('本机调度设置已保存。', 'Scheduling settings saved.'));
   });
   bind('save-token', 'cloud', async () => {

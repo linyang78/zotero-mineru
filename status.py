@@ -2,8 +2,33 @@
 
 import hashlib
 import json
+import re
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
+
+
+def identity(root):
+    path = root / ".local" / "installation-id"
+    value = path.read_text("ascii").strip() if path.is_file() else ""
+    return value if re.fullmatch("[0-9a-f]{32}", value) else ""
+
+
+def check_health(info, root):
+    if not isinstance(info, dict) or info.get("engine") != "lmdeploy":
+        raise ValueError("18765 端口已被其他程序占用。")
+    if info.get("status") == "stopping":
+        raise ValueError("本机服务正在停止，请稍后重试。")
+    if (info.get("status") != "ok" or not isinstance(info.get("gpu"), str) or not info["gpu"]
+            or not re.fullmatch("[0-9a-f]{16}", str(info.get("build", "")))):
+        raise ValueError("无法验证 18765 端口上的服务。")
+    if "api_version" in info:
+        if type(info["api_version"]) is not int or info["api_version"] != 1:
+            raise ValueError("本机服务 API 版本不兼容。")
+        expected = identity(root)
+        if not expected or info.get("install_id") != expected:
+            raise ValueError("运行中的服务不属于此安装目录。")
+    elif "install_id" in info or identity(root):
+        raise ValueError("无法验证旧版服务的安装目录。")
 
 
 def service_build():
@@ -19,6 +44,10 @@ def describe(data):
     if data.get("engine") != "lmdeploy" or data.get("status") not in ("ok", "stopping"):
         raise ValueError("端口响应不属于预期的 MinerU 服务。")
     lines = [f'Zotero MinerU  ·  {data["gpu"]}  ·  LMDeploy']
+    if "api_version" in data:
+        seconds = data["service_idle_seconds"]
+        idle = f"{seconds} 秒后退出" if seconds else "保持运行"
+        lines.append(f'服务 API {data["api_version"]}  ·  活动客户端 {data["clients"]}  ·  空闲时{idle}')
     if "queue" not in data:
         return lines + ["旧版服务在线，无法确认队列是否空闲或已加载哪个版本。"]
     q = data["queue"]

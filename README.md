@@ -16,7 +16,15 @@ In Zotero for Windows, open **Edit → Settings → MinerU** or **Tools → Mine
 | MinerU Cloud | Enter a MinerU Precision API token and click **Save Token**. The running service saves it through Windows DPAPI under your current account. The panel never retrieves the saved value. |
 | Gemini Notebook | Detect or choose `nlm.exe`, enter an optional CLI profile, select Markdown or PDF, then click **Save Settings**. **Sign in to Google** starts the CLI login flow. **Test Connection** lists notebooks and displays the count without submitting documents. |
 
-If the pane is missing, check that **Zotero MinerU 1.8.0** or later is enabled in the plugin manager. If the service is offline, run `start.cmd`. A token is only needed for cloud recognition.
+If the pane is missing, check that **Zotero MinerU 1.8.0** or later is enabled in the plugin manager. A MinerU API token is only needed for cloud recognition.
+
+### Service startup and updates
+
+Since 1.10.0, the first parse starts a managed service on demand. Opening Zotero only checks availability. The first local job loads the models. Source installations can still use `start.cmd`. If another application owns port 18765 or the installation does not match, check the running service before retrying. A failed upload is never automatically resubmitted.
+
+The GPU unload timer and service exit timer are independent. In MinerU settings or the desktop scheduler, set service exit to 0 to keep it running (default), or 300 to 86400 seconds. Close the desktop client to allow exit. Active batches, connected clients and pending work prevent shutdown.
+
+To update, select the managed folder and component, choose **Update**, preview and confirm. If using 1.9.0, stop its idle service with its own `stop.cmd` first. The installer checks a candidate on a private port before switching, preserves scheduler settings and keeps the old files for rollback. A busy or unknown service blocks the switch. Retry once it is idle. The next parse starts the selected version. Automatic XPI updates leave these components alone.
 
 ## Install from Zotero
 

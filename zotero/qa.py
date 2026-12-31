@@ -67,7 +67,7 @@ class SyntheticHTTP(BaseHTTPRequestHandler):
         self.end_headers()
         body = {"status":"ok", "detail":"synthetic error"}
         if self.path == "/health":
-            body.update(gpu="GPU Test", scheduler={"mode":"idle","idle_seconds":300,
+            body.update(gpu="GPU Test", engine="lmdeploy", scheduler={"mode":"idle","idle_seconds":300,
                         "reserve_mib":5120,"server_version":"1.7.0"}, cloud={"token_setup":True,"configured":False})
         if self.command == "POST":
             raw = self.rfile.read(int(self.headers["Content-Length"]))

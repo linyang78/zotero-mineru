@@ -1,4 +1,5 @@
 const NLM_VERSION = '0.21.3';
+const MODEL_VERSION = '4.5.6+2605';
 
 function componentRoot(input) {
   const path = input.trim().replaceAll('/', '\\').replace(/\\+$/, '');
@@ -58,6 +59,11 @@ async function inspectComponents({ root, plan, action }, preferredCLI) {
   const active = await componentRecord(root, 'active') || {};
   const previous = action === 'rollback' && await componentRecord(root, 'previous');
   const info = { active, previous };
+  if ((action === 'rollback' && previous && active.service !== previous.service)
+      || (plan !== 'notebook' && active.service && ['update','repair','uninstall'].includes(action))) {
+    info.switching = true;
+    info.health = await request('/health').catch(() => null);
+  }
   if (action === 'rollback') return info;
   if (plan !== 'notebook') {
     const folder = active.service || root;
@@ -67,12 +73,14 @@ async function inspectComponents({ root, plan, action }, preferredCLI) {
     const models = await fileVersion(path('models', 'MinerU2.5-Pro-2605-1.2B', 'model.safetensors'))
       && await fileVersion(path('models', 'MinerU-4.5_models_torch', 'manifest.json'));
     const caj = await fileVersion(path('.local', 'caj2pdf', 'caj2pdf.exe'));
+    info.models = !!models;
     info.serviceOK = !!(server && models && caj);
     info.serviceVersion = active.serviceVersion || (server && version);
     if (!active.service && !info.serviceOK && action === 'install') {
       const health = await request('/health').catch(() => null);
       if (health?.status === 'ok' && health.engine === 'lmdeploy' && health.scheduler?.server_version) {
         info.serviceVersion = health.scheduler.server_version;
+        info.api = health.api_version;
         info.running = info.serviceOK = true;
       }
     }
@@ -121,13 +129,26 @@ function componentPlan(options, info) {
       const exists = active.service || info.serviceVersion || info.serviceOK;
       const state = exists ? status(info.serviceVersion, COMPONENT_VERSION, info.serviceOK) : tr('缺失', 'Missing');
       lines.push('MinerU · ' + state + (exists ? ' · ' + origin(active.service) + ' · ' + (info.serviceVersion || '?') : ''));
-      if (exists) lines.push(active.service || (info.running ? SERVICE : root));
+      if (exists) {
+        lines.push(active.service || (info.running ? SERVICE : root));
+        const api = active.apiVersion ?? info.api;
+        const compatible = (api === undefined || api === 1)
+          && (!info.serviceVersion || Services.vc.compare(info.serviceVersion, '1.7.0') >= 0);
+        if (api !== undefined) lines.push('API ' + api);
+        if (compatible && info.serviceOK) lines.push(tr('支持识别', 'Parsing supported'));
+        if (!compatible || (replace && active.service && Services.vc.compare(info.serviceVersion, COMPONENT_VERSION) > 0)) {
+          block(tr('版本不兼容，请核对插件和服务版本。', 'Incompatible versions. Check the plugin and service versions.'));
+        }
+        if (!info.running) lines.push(tr('模型 · ', 'Models · ') + (info.models
+          ? active.modelVersion || tr('已找到，版本待验证', 'Detected, version unverified') : tr('缺失', 'Missing')));
+      }
       if (install && info.serviceOK) lines.push(tr('复用本机服务', 'Reuse local service'));
       if (install && active.service && !info.serviceOK) block(tr('请选择“修复”以恢复服务。', 'Choose Repair to restore the service.'));
       if ((install && !active.service && !reuseService) || (replace && active.service)) {
         space += 20;
-        lines.push(tr('服务 ', 'Service ') + COMPONENT_VERSION + ' · Python 3.12.15 · MinerU 4.5.6 · PyTorch cu130 · caj2pdf 0.8.1 (GitHub)',
-          'MinerU 4.5 + 2.5 Pro VLM · ' + (source === 'huggingface' ? 'Hugging Face' : 'ModelScope'));
+        lines.push(tr('服务 ', 'Service ') + COMPONENT_VERSION + ' · API 1 · Python 3.12.15 · MinerU 4.5.6 · PyTorch cu130 · caj2pdf 0.8.1 (GitHub)',
+          tr('模型 ', 'Models ') + MODEL_VERSION + ' · ' + (source === 'huggingface' ? 'Hugging Face' : 'ModelScope'));
+        if (replace) lines.push(tr('先校验共享模型，只补缺失或损坏的文件。', 'Verify shared models and download missing or damaged files only.'));
         if (parseFloat(info.driver) >= 580) lines.push('NVIDIA · ' + info.driver);
         else block(tr('需要 NVIDIA 显卡与兼容 CUDA 13 的驱动（580 或更高）。仍可单装 CLI。',
           'Requires an NVIDIA GPU with a CUDA 13 driver (580 or newer). CLI-only setup remains available.'));
@@ -146,6 +167,19 @@ function componentPlan(options, info) {
     }
     if (action === 'uninstall') lines.push(tr('仅停用所选托管组件。保留程序、文档与凭据，可回退。', 'Deactivate selected managed components. Programs, documents and credentials stay available for rollback.'));
   }
+  if (info.switching) {
+    const live = info.health;
+    if (live && live.api_version !== 1) {
+      block(tr('端口上有旧版或其他服务。请等待空闲后从原目录运行 stop.cmd，再重新预览。',
+        'An older or different service is listening. When idle, run stop.cmd in its folder and preview again.'));
+    }
+    else if (live && (!live.idle || live.clients > 0)) {
+      block(tr('还有任务或活动客户端。请在服务空闲后重新预览。', 'Jobs or clients are active. Preview again when the service is idle.'));
+    }
+    else if (action !== 'uninstall') {
+      lines.push(tr('确认后验证候选服务，再于空闲时切换。检查失败保留原版本。', 'Confirm to check the candidate and switch when idle. Failed checks keep the previous version.'));
+    }
+  }
   const reuseOnly = install && (!local || reuseService) && (!notebook || !!cli);
   if (!reuseOnly) lines.push(tr('安装器', 'Installer') + ' · GitHub v' + COMPONENT_VERSION);
   if (space) lines.push('uv 0.13.1 · GitHub · PyPI');
@@ -154,7 +188,7 @@ function componentPlan(options, info) {
 }
 
 function initComponents(root, field, bind, show, save) {
-  const controls = ['plan','source','root','action','folder','detect','browse','auto','language'];
+  const controls = ['plan','source','root','action','folder','detect','browse','auto','language','repair'];
   const prefs = ['root','plan','source'];
   field('root').value = setting('root') || Services.env.get('LOCALAPPDATA');
   for (const k of ['plan','source']) if ([...field(k).options].some(o => o.value === setting(k))) field(k).value = setting(k);
@@ -163,16 +197,27 @@ function initComponents(root, field, bind, show, save) {
     field('source').disabled = field('plan').value === 'notebook' || ['uninstall','rollback','verify'].includes(field('action').value);
     field('plan').disabled = field('action').value === 'rollback';
     field('start').disabled = !setting('service');
+    field('repair').disabled = !setting('serviceRoot');
   }
   function reset() {
     preview = null;
     field('confirm').disabled = true;
     updateControls();
+    show('versions', 'XPI ' + COMPONENT_VERSION + ' · ' + tr('服务目标 ', 'Service target ') + COMPONENT_VERSION
+      + ' (API 1) · ' + tr('模型 ', 'Models ') + MODEL_VERSION + ' · CLI ' + NLM_VERSION);
     show('preview', tr('未检测', 'Not checked yet'));
     show('progress', '');
   }
   for (const k of [...prefs,'action']) field(k).onchange = reset;
   field('root').oninput = reset;
+  field('repair').onclick = () => {
+    field('root').value = setting('serviceRoot');
+    field('action').value = 'repair';
+    field('plan').value = 'local';
+    reset();
+    field('detect').focus();
+    field('detect').click();
+  };
   bind('folder', 'progress', async () => {
     const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs');
     const picker = new FilePicker();
@@ -223,7 +268,11 @@ function initComponents(root, field, bind, show, save) {
         space: tr('磁盘空间不足。', 'Insufficient disk space.'),
         permission: tr('请检查目录权限。', 'Check the folder permissions.'),
         checksum: tr('文件校验失败。', 'File verification failed.'),
-        busy: tr('组件正在使用，请稍后重试。', 'Component in use. Try again later.')
+        busy: tr('仍有任务、活动客户端或安装操作，请空闲后重试。', 'Jobs, clients or setup are active. Retry when idle.'),
+        auth: tr('本机鉴权失败，请核对服务和访问令牌。', 'Authentication failed. Check the service and local access token.'),
+        external: tr('当前端口不属于该托管服务。请等原服务空闲后自行停止再试。', 'This port belongs to a different service. Stop it when idle and retry.'),
+        incompatible: tr('服务版本不兼容，请检查组件与插件版本。', 'Incompatible service. Check the components and plugin version.'),
+        probe: tr('候选服务健康检查失败，已保留原版本。', 'Candidate health check failed. The previous version was retained.')
       };
       const result = reuseOnly ? { ok: true, cli: options.cli } : await runComponentAction(options, state => {
         if (!field('cancel').disabled) show('progress', labels[state.step] || state.message || state.step);
@@ -245,7 +294,7 @@ function initComponents(root, field, bind, show, save) {
         }
       }
       let msg = tr('操作完成。', 'Done.');
-      if (result.service && options.plan !== 'notebook') msg += tr(' 可点击“启动托管服务”。', ' Use Start Managed Service when needed.');
+      if (result.service && options.plan !== 'notebook') msg += tr(' 识别时会自动启动托管服务。', ' Managed service starts on demand.');
       if (result.cli && options.plan !== 'local') msg += tr(' 登录请点击“登录 Google 账号”。', ' To sign in, click Sign in to Google.');
       show('progress', msg);
     }

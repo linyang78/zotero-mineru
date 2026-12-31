@@ -168,6 +168,28 @@ class SchedulerControlsTest(unittest.TestCase):
         self.wait_for_response()
         self.control.assert_called_with("configure", idle_seconds=600, max_workers=1, reserve_mib=8192)
 
+    def test_idle_exit_and_heartbeat(self):
+        self.data["api_version"] = 1
+        self.data["scheduler"]["service_idle_seconds"] = 0
+        with patch("desktop.heartbeat") as renew:
+            for _ in range(2):
+                self.panel.fetch()
+                self.wait_for_response()
+            renew.assert_called_once_with(self.panel.client_id)
+            self.panel.settings.invoke()
+            win, = [child for child in self.root.winfo_children() if isinstance(child, tk.Toplevel)]
+            win.withdraw()
+            box, = win.winfo_children()
+            field = [c for c in box.winfo_children() if isinstance(c, ttk.Spinbox)][-1]
+            save = next(c for c in box.winfo_children() if isinstance(c, ttk.Button) and c["text"] == "应用")
+            field.set("299")
+            save.invoke()
+            self.errors.assert_called_once()
+            field.set("600")
+            save.invoke()
+            self.wait_for_response()
+            self.assertEqual(self.control.call_args.kwargs["service_idle_seconds"], 600)
+
     def test_switch_scheduler_and_messages(self):
         self.panel.language.code = "en"
         self.panel.refresh_language()

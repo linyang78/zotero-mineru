@@ -374,7 +374,8 @@ class SchedulerTests(unittest.TestCase):
 
     def test_control_auth_validation_and_persistence(self):
         client = self.enterContext(TestClient(create_app(self.jobs, "test", "fake"), base_url="http://localhost"))
-        settings = {"idle_seconds": 45, "secondary_idle_seconds": 10, "max_workers": 1, "reserve_mib": 6144}
+        settings = {"idle_seconds": 45, "secondary_idle_seconds": 10, "max_workers": 1, "reserve_mib": 6144,
+                    "service_idle_seconds": 0}
         data = {"action": "configure", **settings}
         for action in ("pause", "release", "resume", "configure"):
             self.assertEqual(client.post("/control", json={"action":action}).status_code, 401)

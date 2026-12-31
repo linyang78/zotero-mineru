@@ -108,10 +108,35 @@ async function managedPython(args) {
   return hiddenProcess(PathUtils.join(dir, '.venv', 'Scripts', 'python.exe'), ['-B', '-X', 'utf8', ...args], dir);
 }
 
-async function startManagedService() {
-  const { finished } = await managedPython(['server.py']);
-  const code = await Promise.race([finished, Zotero.Promise.delay(1200).then(() => null)]);
-  if (code !== null) throw new Error(tr('启动失败，请检查端口与服务安装。', 'Start failed. Check the port and service installation.'));
+let serviceStartup;
+
+function startManagedService() {
+  return serviceStartup ??= waitForService().finally(() => { serviceStartup = null; });
+}
+
+async function waitForService() {
+  const deadline = Date.now() + 60000;
+  let launches = 0, exited = true;
+  while (Date.now() < deadline) {
+    try {
+      const info = await validateService(await request('/health'));
+      if (info.status !== 'ok') throw new ServiceError(tr('请等服务停止后再试。', 'Wait for service shutdown and try again.'));
+      return info;
+    }
+    catch (error) {
+      if (!(error instanceof OfflineError)) throw error;
+    }
+    if (exited) {
+      if (launches >= 2) throw new ServiceError(tr('服务启动失败，请先验证或修复托管组件。',
+        'Service startup failed. Verify or repair the managed installation.'));
+      launches++;
+      exited = false;
+      const { finished } = await managedPython(['server.py']);
+      finished.then(() => { exited = true; }, () => { exited = true; });
+    }
+    await Zotero.Promise.delay(600);
+  }
+  throw new ServiceError(tr('服务启动超时，请检查服务和端口。', 'Service start timed out. Check the service and port.'));
 }
 
 function initAgentero(root, field, bind, show) {

@@ -4,6 +4,7 @@ let menuID, toolsMenuID, busy = false;
 const PANE = 'mineru-local-settings';
 
 async function startup({ id }) {
+  if (setting('service')) request('/health').catch(() => {});
   function command(label, en, action) {
     return {
       menuType: 'menuitem',
@@ -39,6 +40,7 @@ async function startup({ id }) {
 }
 
 function shutdown() {
+  endBatchLease();
   notebookDialog?.close();
   if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
   delete Zotero.MinerULocal;
@@ -87,6 +89,7 @@ function selection(items, exporting) {
 }
 
 class ServiceError extends Error {}
+class OfflineError extends ServiceError {}
 
 async function request(route, token, path, priority, provider) {
   const headers = token ? { Authorization: 'Bearer ' + token } : {};
@@ -95,9 +98,9 @@ async function request(route, token, path, priority, provider) {
     headers, body: path ? JSON.stringify({ path, priority, provider,
       tier: !provider && setting('tier') === 'standard' ? 'standard' : undefined }) : undefined, logBodyLength: 0,
     responseType: 'json', successCodes: false, anon: true, dontCache: true,
-    followRedirects: false, timeout: 30000, errorDelayMax: 0
+    followRedirects: false, timeout: route === '/health' ? 3000 : 30000, errorDelayMax: 0
   }).catch(() => null);
-  if (!xhr?.status) throw new ServiceError(tr('连不上本地服务，请先运行项目中的 start.cmd。', 'Cannot reach MinerU. Run start.cmd in the project folder.'));
+  if (!xhr?.status) throw new OfflineError(tr('连不上本地服务，请检查组件或运行 start.cmd。', 'Cannot reach MinerU. Check Components or run start.cmd.'));
   if (xhr.status === 401 || xhr.status === 403) throw new ServiceError(tr('本地令牌无效，请重启服务。', 'Invalid local token. Restart the service.'));
   if (xhr.status === 503) throw new ServiceError(serviceText(xhr.response?.detail) || tr('本地服务暂不可用。', 'Local service unavailable.'));
   if (xhr.status < 200 || xhr.status >= 300) {
@@ -107,15 +110,70 @@ async function request(route, token, path, priority, provider) {
   return xhr.response;
 }
 
+function supportedService(info) {
+  const version = info?.scheduler?.server_version;
+  return info?.engine === 'lmdeploy' && (info.api_version === undefined || info.api_version === 1)
+    && typeof info.gpu === 'string' && !!info.gpu
+    && (!version || (typeof version === 'string' && Services.vc.compare(version, '1.7.0') >= 0));
+}
+
+async function validateService(info) {
+  if (!supportedService(info)) throw new ServiceError(tr('端口被占用或服务不兼容，请检查 18765 端口与组件版本。',
+    'Port 18765 is busy or the service is incompatible. Check the port and component versions.'));
+  if (setting('service')) {
+    const file = PathUtils.join(setting('service'), '.local', 'installation-id');
+    const expected = (await IOUtils.readUTF8(file).catch(() => '')).trim();
+    if ((expected || info.api_version === 1) && (!expected || info.install_id !== expected)) throw new ServiceError(tr('运行中的服务来自其他目录，请核对安装位置。',
+      'The running service belongs to another installation. Check the install folder.'));
+  }
+  return info;
+}
+
+let batchLease;
+async function endBatchLease() {
+  const lease = batchLease;
+  if (!lease) return;
+  batchLease = null;
+  lease.window.clearInterval(lease.timer);
+  await lease.send(false).catch(() => {});
+}
+
+async function beginBatchLease(token) {
+  const window = Zotero.getMainWindow();
+  const client_id = 'zotero-' + Zotero.Utilities.randomString(24);
+  async function send(active) {
+    const xhr = await Zotero.HTTP.request('POST', SERVICE + '/heartbeat', {
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({client_id, active}), anon: true, logBodyLength: 0,
+      successCodes: false, followRedirects: false, timeout: 3000, errorDelayMax: 0
+    }).catch(() => null);
+    if (xhr?.status !== 200) throw new ServiceError(tr('服务连接或鉴权失败，请检查本机服务。', 'Cannot authenticate with the local service. Check the installation.'));
+  }
+  await send(true);
+  const timer = window.setInterval(async () => {
+    try { await validateService(await request('/health')); if (batchLease?.send === send) await send(true); }
+    catch { window.clearInterval(timer); }
+  }, 30000);
+  batchLease = { window, timer, send };
+}
+
 async function credentials(batch = {}) {
-  const { status, scheduler, cloud } = await request('/health');
+  let info;
+  try { info = await request('/health'); }
+  catch (error) {
+    if (!(error instanceof OfflineError) || !setting('service')) throw error;
+    info = await startManagedService();
+  }
+  const { status, scheduler, cloud } = info;
   if (status === 'stopping') throw new ServiceError(tr('本地服务正在停止，稍后请重新运行 start.cmd。', 'The service is stopping. Run start.cmd again once it has stopped.'));
   if (status !== 'ok') throw new ServiceError(tr('本地服务尚未就绪。', 'The local service is not ready.'));
   if (batch.cloud && cloud?.model !== 'vlm') throw new ServiceError(tr('当前服务不支持官方云端，请启动新版服务。', 'The local service does not support MinerU Cloud. Start the latest version.'));
+  await validateService(info);
   batch.scheduler = !!scheduler;
   const home = Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
   const token = await IOUtils.readUTF8(PathUtils.join(home, '.mineru-local', 'token')).catch(() => '');
   if (!token.trim()) throw new ServiceError(tr('未找到本地令牌，请先运行 start.cmd。', 'Local token missing. Run start.cmd first.'));
+  if (busy && info.api_version === 1 && !batchLease) await beginBatchLease(token.trim());
   return token.trim();
 }
 
@@ -350,6 +408,7 @@ async function run(window, items, action) {
   }
   finally {
     progress?.startCloseTimer(6000);
+    await endBatchLease();
     busy = false;
   }
 }

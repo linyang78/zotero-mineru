@@ -3,12 +3,16 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import download
+import service_update
 
 
 class ModelDownloads(unittest.TestCase):
@@ -51,6 +55,101 @@ class ModelDownloads(unittest.TestCase):
         self.assertFalse(any(p.startswith(("torch", "nvidia-", "mineru")) for p in cli))
         requirements = (download.ROOT / "requirements.txt").read_text("ascii").replace("[full]", "")
         self.assertTrue(set(requirements.splitlines()) <= pins("gpu.lock"))
+
+
+class ServiceUpdates(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.token = self.root / "token"
+        self.token.write_text("synthetic")
+        self.identity = self.root / ".local" / "installation-id"
+        self.identity.parent.mkdir()
+        self.identity.write_text("a" * 32)
+        self.status = dict(status="ok", api_version=1, install_id="a" * 32, idle=True,
+                           clients=0, queue={"preparing": 0, "queued": 0, "running": 0})
+
+    def listener(self):
+        fixture = self
+        self.calls = []
+        self.stop_status = 200
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def reply(self, code, value):
+                fixture.calls.append((self.path, self.headers.get("Authorization")))
+                body = json.dumps(value).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                self.reply(200, fixture.status)
+
+            def do_POST(self):
+                self.reply(fixture.stop_status, {"status": "stopping"})
+                if fixture.stop_status == 200:
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        def run():
+            with server:
+                server.serve_forever(.05)
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def test_foreign_old_busy_or_incompatible_service_never_gets_token(self):
+        port = self.listener()
+        for field, value, error in (("install_id", "", "external"), ("install_id", "b" * 32, "external"),
+                                    ("api_version", 2, "incompatible"), ("clients", 1, "busy"),
+                                    ("idle", False, "busy"), ("queue", {"running": 1}, "busy")):
+            with self.subTest(field=field), patch.dict(self.status, {field: value}):
+                with self.assertRaisesRegex(service_update.UpdateError, error):
+                    service_update.guard(self.root, port, self.token, stop=True)
+        self.assertEqual(self.calls, [("/health", None)] * 6)
+        self.identity.unlink()
+        with self.assertRaisesRegex(service_update.UpdateError, "external"):
+            service_update.guard(self.root, port, self.token, stop=True)
+
+    def test_recheck_idle_and_identity_at_stop(self):
+        port = self.listener()
+        service_update.guard(self.root, port, self.token, stop=False)
+        self.assertEqual(self.calls, [("/health", None)])
+        for code, error in ((401, "auth"), (409, "busy")):
+            self.stop_status = code
+            with self.assertRaisesRegex(service_update.UpdateError, error):
+                service_update.guard(self.root, port, self.token, stop=True)
+        self.stop_status = 200
+        service_update.guard(self.root, port, self.token, stop=True)
+        self.assertEqual(self.calls[-1], ("/stop?install_id=" + "a" * 32, "Bearer synthetic"))
+
+    def test_candidate_starts_and_authenticates_off_the_default_port(self):
+        import server
+        from tests.local_jobs import FakeMonitor
+
+        scratch = self.root / "probe"
+        paper = self.root / "outputs" / "edited.md"
+        paper.parent.mkdir()
+        paper.write_bytes(b"existing")
+        jobs = server.Jobs
+        with patch.dict(os.environ), patch.object(sys, "path", list(sys.path)), \
+                patch.object(server.cloud, "KEY", scratch / "absent"), \
+                patch.object(server, "Jobs", lambda *a, **kw: jobs(*a, monitor=FakeMonitor(), **kw)):
+            version = json.loads((download.ROOT / "zotero/manifest.json").read_bytes())["version"]
+            service_update.probe(self.root, version, scratch)
+            with self.assertRaisesRegex(service_update.UpdateError, "probe"):
+                service_update.probe(self.root, "99.0.0", scratch)
+        self.assertEqual(paper.read_bytes(), b"existing")
 
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell installer")

@@ -22,12 +22,13 @@ class DocumentTest(unittest.TestCase):
 
 
 class BatchTest(unittest.TestCase):
-    health = {"status": "ok", "engine": "lmdeploy", "gpu": "Test GPU"}
+    health = {"status": "ok", "engine": "lmdeploy", "gpu": "Test GPU", "build": "0123456789abcdef"}
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
+        self.enterContext(patch("client.ROOT", root))
         self.files = [root / "一.pdf", root / "二.caj"]
         self.md = str(root / "paper.md")
         self.messages = []
@@ -219,7 +220,10 @@ class BatchTest(unittest.TestCase):
                 self.start.assert_not_called()
 
     def test_stop_non_json_error(self):
-        with patch("client.httpx.post", return_value=httpx.Response(500, text="<html>")):
+        with patch("client.httpx.Client") as cls:
+            api = cls.return_value.__enter__.return_value
+            api.get.return_value = httpx.Response(200, json=self.health)
+            api.post.return_value = httpx.Response(500, text="<html>")
             with self.assertRaisesRegex(SystemExit, "500"):
                 stop()
 

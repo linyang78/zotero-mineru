@@ -14,7 +14,7 @@ WINDOWS = XPI.with_name("zotero-mineru-windows.zip")
 COMPONENT_FILES = (
     "components.ps1", "gpu.lock", "notebook.lock", "models.sha256", "requirements.txt",
     "setup.ps1", "install-caj.ps1", "download.py", "zotero/manifest.json",
-    "agentero/bridge.py", "agentero/configure.py", "server.py", "engine.py", "cloud.py",
+    "agentero/bridge.py", "agentero/configure.py", "server.py", "service_update.py", "engine.py", "cloud.py",
     "scheduler.py", "gpu_policy.py", "gpu_worker.py", "doc_cost.py", "benchmark_gpu.py",
     "caj.py", "client.py", "desktop.py", "desktop_locale.py", "status.py",
     "start.cmd", "stop.cmd", "desktop.cmd", "status.cmd",

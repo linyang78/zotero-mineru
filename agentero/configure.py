@@ -5,11 +5,16 @@ import json
 import os
 import re
 import subprocess
+import sys
 from copy import deepcopy
 from datetime import datetime
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from status import check_health
 
 HOST = "127.0.0.1:18765"
 BASE = f"http://{HOST}/agentero"
@@ -20,6 +25,13 @@ def check_service(token):
         raise ValueError("本地令牌无效")
     conn = HTTPConnection(HOST, timeout=5)
     try:
+        conn.request("GET", "/health")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("本地服务状态异常")
+        check_health(json.loads(response.read(65536)), Path(__file__).resolve().parents[1])
+        if conn.sock is None:
+            raise ValueError("本地服务连接中断")
         conn.request("GET", "/agentero/health", headers={"Authorization": f"Bearer {token}"})
         response = conn.getresponse()
         if response.status != 200 or json.load(response).get("version") != "mineru-local-bridge":

@@ -1,11 +1,13 @@
 import ctypes
 import os
 import threading
+import time
 import tkinter as tk
+import httpx
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from client import batch, control, documents, duration, release_note
+from client import batch, control, documents, duration, heartbeat, release_note
 from desktop_locale import Language, LANGUAGES, save_language, selected_language
 import cloud
 
@@ -17,6 +19,8 @@ class SchedulerPanel:
         self.last = None
         self.action = None
         self.state = {}
+        self.client_id = f"desktop-{os.getpid()}"
+        self.renew_at = 0
         self.timer = None
         self.revision = 0
         top = ttk.Frame(body)
@@ -89,6 +93,9 @@ class SchedulerPanel:
         def worker():
             try:
                 data, error = control(action, **settings), None
+                if data.get("api_version") == 1 and time.monotonic() >= self.renew_at:
+                    heartbeat(self.client_id)
+                    self.renew_at = time.monotonic() + 25
             except Exception as exc:
                 data, error = {}, str(exc)
             self.root.after(0, finish, data, error)
@@ -167,16 +174,21 @@ class SchedulerPanel:
         box = ttk.Frame(win, padding=20)
         box.pack()
         fields = {}
-        for index, (name, label, low, high, step) in enumerate((
+        settings = [
             ("idle_seconds", t("空闲卸载时间（秒）", "Unload after idle (s)"), 30, 3600, 30),
             ("max_workers", t("最大模型实例数", "Maximum model instances"), 1, 2, 1),
             ("reserve_mib", t("显存预留（MiB）", "VRAM reserve (MiB)"), 4096, 16384, 512),
-        )):
+        ]
+        if "service_idle_seconds" in self.state:
+            settings.append(("service_idle_seconds", t("服务闲置退出（秒，0 关闭）", "Exit idle service (s, 0 disables)"),
+                             0, 86400, 300))
+        for index, (name, label, low, high, step) in enumerate(settings):
             ttk.Label(box, text=label).grid(row=index, column=0, sticky="w", pady=6)
             field = ttk.Spinbox(box, width=9, from_=low, to=high, increment=step)
             field.set(self.state[name])
             field.grid(row=index, column=1, padx=10)
-            ttk.Label(box, text=f"{low} – {high}").grid(row=index, column=2, sticky="w")
+            limits = "0 / 300 – 86400" if name == "service_idle_seconds" else f"{low} – {high}"
+            ttk.Label(box, text=limits).grid(row=index, column=2, sticky="w")
             fields[name] = field, label, low, high
 
         def save():
@@ -190,15 +202,19 @@ class SchedulerPanel:
                     field.focus_set()
                     return
                 options[name] = int(value)
+                if name == "service_idle_seconds" and 0 < options[name] < 300:
+                    messagebox.showerror(t("参数无效", "Invalid setting"),
+                        t("请选择 0 或至少 300 秒。", "Choose 0 or at least 300 seconds."), parent=win)
+                    return
             win.destroy()
             self.fetch("configure", **options)
 
         note = t("第二实例空闲 {} 秒后卸载。实际并发受显存和实测结果限制。",
                  "The second worker unloads after {} idle seconds. Available VRAM and benchmarks limit concurrency.")
         ttk.Label(box, text=note.format(self.state["secondary_idle_seconds"]),
-                  foreground="#536881", wraplength=440).grid(row=3, column=0, columnspan=3, pady=12)
-        ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=4, column=1)
-        ttk.Button(box, text=t("应用", "Apply"), command=save, style="Run.TButton").grid(row=4, column=2)
+                  foreground="#536881", wraplength=440).grid(row=len(fields), column=0, columnspan=3, pady=12)
+        ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=len(fields)+1, column=1)
+        ttk.Button(box, text=t("应用", "Apply"), command=save, style="Run.TButton").grid(row=len(fields)+1, column=2)
         win.bind("<Escape>", lambda _: win.destroy())
         win.grab_set()
 
@@ -417,6 +433,14 @@ def main(language=None):
     reset_progress()
     render(0)
     selector.bind("<<ComboboxSelected>>", switch_language)
+    def close():
+        root.destroy()
+        if panel.renew_at:
+            try:
+                heartbeat(panel.client_id, False)
+            except (OSError, RuntimeError, ValueError, httpx.HTTPError):
+                pass  # The lease expires if the service disappeared.
+    root.protocol("WM_DELETE_WINDOW", close)
     root.mainloop()
 
 

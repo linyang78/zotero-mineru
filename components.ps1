@@ -12,11 +12,11 @@ $ProgressPreference = 'SilentlyContinue'
 $utf8 = [Text.UTF8Encoding]::new($false)
 $result = @{ step='check'; done=$false; ok=$false; message=''; service=''; cli='' }
 
-function Write-ComponentJson($path, $value) {
+function Write-ComponentJson($path, $value, $backup = [NullString]::Value) {
     $temp = "$path.$([Guid]::NewGuid().ToString('N')).tmp"
     [IO.File]::WriteAllText($temp, ($value | ConvertTo-Json -Compress), $utf8)
     if ([IO.File]::Exists($path)) {
-        [IO.File]::Replace($temp, $path, [NullString]::Value)
+        [IO.File]::Replace($temp, $path, $backup)
     } else {
         [IO.File]::Move($temp, $path)
     }
@@ -35,6 +35,8 @@ function Read-ComponentManifest($file) {
         ($record.cli -and $record.cli -notmatch ($prefix + 'n-[0-9a-f]{8}\\Scripts\\nlm\.exe$'))) {
         throw 'Invalid component path'
     }
+    if ($record.service -and ($record.serviceVersion -notmatch '^\d+\.\d+\.\d+$' -or
+        ($record.apiVersion -and $record.apiVersion -ne 1))) { throw 'incompatible' }
     return $record
 }
 
@@ -78,6 +80,7 @@ function Invoke-ComponentProcess($exe, [string[]]$arguments, $directory) {
         }
     }
     if ($process.ExitCode) {
+        if ($err.Result.Trim() -match '^update:(busy|auth|external|incompatible|probe)$') { throw $Matches[1] }
         if ($err.Result -match 'hash mismatch|does not match hash|integrity check failed|damaged model') { throw 'checksum' }
         if ($err.Result -match 'Permission denied|Access is denied') { throw 'permission' }
         if ($err.Result -match 'No space left|disk full') { throw 'space' }
@@ -95,7 +98,20 @@ function New-ComponentEnvironment($folder, $lock, $step) {
     Invoke-ComponentProcess $uv $options $base
 }
 
-function Test-ComponentService($folder, $install) {
+function Invoke-ServiceCheck($record, $mode) {
+    $folder = $record.service
+    $python = "$folder\.venv\Scripts\python.exe"
+    if (!(Test-Path -LiteralPath $python)) {
+        if ($mode -eq 'check') { return }
+        if ($mode -eq 'stop' -and $next.service) { $python = "$($next.service)\.venv\Scripts\python.exe" }
+    }
+    $working = if ($mode -eq 'probe') { $folder } else { $PSScriptRoot }
+    $target = if ($mode -eq 'probe') { $record.serviceVersion } else { $folder }
+    Invoke-ComponentProcess $python @('-I','-B','-X','utf8',"$PSScriptRoot\service_update.py",$mode,$target) $working
+}
+
+function Test-ComponentService($record, $install) {
+    $folder = $record.service
     $python = "$folder\.venv\Scripts\python.exe"
     Set-ComponentStep 'cuda'
     Invoke-ComponentProcess $python @('-B','-X','utf8','-c','from engine import prepare_cuda; prepare_cuda()') $folder
@@ -105,6 +121,8 @@ function Test-ComponentService($folder, $install) {
     $options = @('-B','-X','utf8','download.py','--source',$Source)
     if (!$install) { $options += '--verify' }
     Invoke-ComponentProcess $python $options $folder
+    Set-ComponentStep 'verify'
+    Invoke-ServiceCheck $record 'probe'
 }
 
 function Test-ComponentCLI($path) {
@@ -137,11 +155,15 @@ try {
     $next = $current.psobject.Copy()
     if ($Action -eq 'rollback') {
         $next = Read-ComponentManifest $previous
-        if ($next.service) { Test-ComponentService $next.service $false }
+        if ($next.service -and $next.service -ne $current.service) { Test-ComponentService $next $false }
         if ($next.cli) { Test-ComponentCLI $next.cli }
     } elseif ($Action -eq 'uninstall') {
         # Remove managed registrations only. Keep versions for undo and preserve linked files.
-        if ($service) { $next.service = ''; $next.serviceVersion = '' }
+        if ($service) {
+            $next.service = ''; $next.serviceVersion = ''
+            $next.psobject.Properties.Remove('apiVersion')
+            $next.psobject.Properties.Remove('modelVersion')
+        }
         if ($notebook) { $next.cli = ''; $next.cliVersion = '' }
     } else {
         if ($Action -ne 'install' -and (($service -and !$current.service) -or ($notebook -and !$current.cli))) {
@@ -150,6 +172,13 @@ try {
         $replace = $Action -in @('update','repair')
         $newService = $service -and (!$current.service -or $replace)
         $newCli = $notebook -and (!$current.cli -or $replace)
+        if ($newService) {
+            $version = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
+            if ($current.service) {
+                if ([version]$current.serviceVersion -gt [version]$version) { throw 'incompatible' }
+                Invoke-ServiceCheck $current 'check'
+            }
+        }
         if ($newService -or $newCli) {
             $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base))
             if ($drive.AvailableFreeSpace -lt (20GB * [int]$newService + 1GB * [int]$newCli)) { throw 'space' }
@@ -176,10 +205,20 @@ try {
                 New-Item -ItemType Junction -Path "$folder\$($pair[0])" -Target $target.FullName | Out-Null
             }
             New-ComponentEnvironment "$folder\.venv" 'gpu.lock' 'dependencies'
+            [IO.Directory]::CreateDirectory("$folder\.local") | Out-Null
+            [IO.File]::WriteAllText("$folder\.local\installation-id", [Guid]::NewGuid().ToString('N'), $utf8)
+            if ($current.service) {
+                foreach ($name in @('scheduler.json','gpu-profile.json')) {
+                    $config = "$($current.service)\.local\$name"
+                    if ([IO.File]::Exists($config)) { Copy-Item -LiteralPath $config -Destination "$folder\.local" }
+                }
+            }
             $next.service = $folder
-            $next.serviceVersion = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
+            $next.serviceVersion = $version
+            $next | Add-Member -NotePropertyName apiVersion -NotePropertyValue 1 -Force
+            $next | Add-Member -NotePropertyName modelVersion -NotePropertyValue '4.5.6+2605' -Force
         }
-        if ($service) { Test-ComponentService $next.service $newService }
+        if ($service) { Test-ComponentService $next $newService }
         if ($newCli) {
             $folder = Join-Path $base "n-$id"
             if (Test-Path -LiteralPath $folder) { throw 'Version directory already exists' }
@@ -191,8 +230,9 @@ try {
     }
     if (($next | ConvertTo-Json) -ne ($current | ConvertTo-Json)) {
         Set-ComponentStep 'activate'
-        Write-ComponentJson $previous $current
-        Write-ComponentJson $active $next
+        if ($current.service -and $next.service -ne $current.service) { Invoke-ServiceCheck $current 'stop' }
+        if (![IO.File]::Exists($active)) { Write-ComponentJson $previous $current }
+        Write-ComponentJson $active $next $previous
     }
     $result.service = $next.service
     $result.cli = if ($Cli) { $Cli } else { $next.cli }
@@ -200,7 +240,9 @@ try {
     $result.ok = $true
 } catch {
     $result.message = $result.step
-    if ($_.Exception.Message -in @('space','checksum','permission','busy')) { $result.message = $_.Exception.Message }
+    if ($_.Exception.Message -in @('space','checksum','permission','busy','auth','external','incompatible','probe')) {
+        $result.message = $_.Exception.Message
+    }
     if ($_.Exception -is [UnauthorizedAccessException] -or $_.Exception.InnerException -is [UnauthorizedAccessException]) {
         $result.message = 'permission'
     }

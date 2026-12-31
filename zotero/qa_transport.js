@@ -64,4 +64,34 @@ async function qaTransport(window, root, check) {
     'W01', '损坏的安装包在执行前拦截');
   const result = await verify();
   check(result.done && !result.ok, 'W02', '验证通过的安装程序在隔离目录执行并报告 CLI 缺失');
+  const original = { request, managedPython };
+  const health = await request('/health');
+  let starts = 0;
+  try {
+    const off = async () => { throw new OfflineError('offline'); };
+    Zotero.Prefs.set('mineruLocal.service', PathUtils.join(root, 'synthetic-service'));
+    managedPython = async () => { starts++; return { finished: Promise.resolve(1) }; };
+    request = async () => starts ? health : off();
+    const pair = await Promise.all([credentials(), credentials()]);
+    check(starts === 1 && pair.every(t => t === token), 'L01', '首次请求自动启动，并发请求只启动一次');
+    starts = 0;
+    for (const info of [{ ...health, engine: 'other' }, { ...health, api_version: 9 },
+      { ...health, api_version: 1, install_id: 'different' }]) {
+      request = async () => info;
+      if (!(await error(credentials()) instanceof ServiceError)) throw new Error('Accepted foreign service');
+    }
+    check(!starts, 'L02', '端口被占、接口不兼容、安装身份异常不重启或发送凭据');
+    request = off;
+    check((await error(credentials())) instanceof ServiceError && starts === 2,
+      'L03', '进程提前退出最多尝试两次');
+    await beginBatchLease(token);
+    check(batchLease, 'L04', '开始任务后建立客户端心跳');
+    await endBatchLease();
+    check(!batchLease, 'L05', '批次完成释放租约');
+  }
+  finally {
+    ({ request, managedPython } = original);
+    Zotero.Prefs.set('mineruLocal.service', '');
+    await endBatchLease();
+  }
 }

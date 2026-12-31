@@ -21,6 +21,7 @@ The Gemini Notebook features depend on the community CLI maintained by **Jacob B
 | [rwv / caj2pdf-rust](https://github.com/rwv/caj2pdf-rust) | [Windows converter v0.8.1](https://github.com/rwv/caj2pdf-rust/releases/tag/v0.8.1) · 本地 CAJ 转换 | MIT, plus bundled font and component notices · 另见字体和组件许可 |
 | [poco-ai / Agentero](https://github.com/poco-ai/Agentero) | Optional compatibility bridge for the self-hosted MinerU protocol · 可选的自建解析接口适配 | MIT |
 | [astral-sh / uv](https://github.com/astral-sh/uv) | Python environment and package installation · 环境与依赖安装 | Apache-2.0 or MIT |
+| [Uvicorn](https://github.com/encode/uvicorn) and [FastAPI](https://github.com/fastapi/fastapi) | Loopback service, including candidate health checks · 本地服务与候选版本验证 | BSD-3-Clause and MIT |
 | [Python standalone builds](https://github.com/astral-sh/python-build-standalone) | CPython for managed Windows environments via uv · uv 托管环境的 Python 运行时 | [Licensing](https://gregoryszorc.com/docs/python-build-standalone/main/running.html) |
 | [ModelScope](https://www.modelscope.cn/) | Optional model download source · 可选的模型下载来源 | Model card and platform terms · 模型卡与平台条款 |
 

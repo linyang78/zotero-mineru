@@ -2,7 +2,7 @@
 async function qaComponents(get, w, check, waitFor) {
   const root = PathUtils.join(fixture.root, '组件 测试');
   const cli = PathUtils.join(root, 'Scripts', 'nlm.exe');
-  const original = { nvidiaDriver, findCLI, runComponentAction, cancelComponentAction };
+  const original = { request, nvidiaDriver, findCLI, runComponentAction, cancelComponentAction };
   const choose = (id, value) => {
     get(id).value = value;
     get(id).dispatchEvent(new w.Event('change'));
@@ -14,6 +14,7 @@ async function qaComponents(get, w, check, waitFor) {
   }
   let driver = '581.10', calls = 0, executed = 0, cancel;
   try {
+    request = async () => null;
     findCLI = async () => '';
     nvidiaDriver = async () => { calls++; return driver; };
     runComponentAction = async (options, update) => {
@@ -64,13 +65,66 @@ async function qaComponents(get, w, check, waitFor) {
     choose('action', 'uninstall');
     await preview();
     check(get('confirm').disabled && await IOUtils.exists(cli), 'P08', '禁止卸载不受托管的程序');
+    const options = { root, action: 'update', plan: 'local', source: 'huggingface' };
+    const current = { active: { service: root, apiVersion: 1, modelVersion: MODEL_VERSION },
+      driver: '581.10', models: true, switching: true, serviceVersion: COMPONENT_VERSION, serviceOK: true };
+    const plan = health => componentPlan(options, { ...current, health });
+    check(get('versions').textContent.includes('XPI ' + COMPONENT_VERSION) &&
+      get('versions').textContent.includes(MODEL_VERSION) && get('versions').textContent.includes(NLM_VERSION)
+      && plan({ api_version: 1, idle: true, clients: 0 }).text.includes('候选服务'),
+      'P09', '分别显示插件、服务、模型、CLI 版本和更新确认信息');
+    check(plan({ idle: true }).blocked && plan({ idle: true }).text.includes('stop.cmd')
+      && plan({ api_version: 1, idle: false }).blocked && plan({ api_version: 1, idle: true, clients: 1 }).blocked,
+      'P10', '旧服务须手动停止，有任务或活动客户端时不能切换服务');
+    check(componentPlan({ ...options, action: 'install' }, { ...current, active: { apiVersion: 2, service: root } }).blocked,
+      'P11', '不复用不兼容 API 的托管服务');
   }
   finally {
-    ({ nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
+    ({ request, nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
     choose('action', 'install');
     choose('plan', 'local');
     get('path').value = '';
     Zotero.Prefs.set('mineruLocal.path', '');
+  }
+}
+
+async function qaIdleExit(get, check, waitFor) {
+  const original = { request, saveServiceSettings };
+  const info = { status: 'ok', gpu: 'GPU Test', engine: 'lmdeploy', clients: 0,
+    scheduler: { mode: 'idle', server_version: '1.9.0', idle_seconds: 300, reserve_mib: 5120 } };
+  let sent;
+  const press = async id => {
+    get(id).click();
+    await waitFor(() => !get(id).disabled, id);
+  };
+  try {
+    request = async () => info;
+    saveServiceSettings = async (_, data) => { sent = JSON.parse(data); };
+    await press('refresh');
+    const legacy = get('exit').disabled && get('health').textContent.includes('stop.cmd');
+    await press('apply');
+    check(legacy && sent && !('service_idle_seconds' in sent), 'S15', '旧服务不显示可用的退出开关，也不发送新字段');
+    info.api_version = 1;
+    info.service_idle_seconds = 0;
+    info.scheduler.server_version = COMPONENT_VERSION;
+    await press('refresh');
+    check(!get('exit').disabled && get('exit').value === '0' && get('health').textContent.includes('API 1'),
+      'S16', '新版服务默认保持运行');
+    get('exit').value = '299';
+    await press('apply');
+    check(!('service_idle_seconds' in sent) && get('health').textContent.includes('86400'), 'S17', '拒绝过短闲置时间');
+    get('exit').value = '300';
+    await press('apply');
+    check(sent.service_idle_seconds === 300 && sent.idle_seconds === 300 && sent.reserve_mib === 5120,
+      'S18', '退出策略与原有调度选项共存');
+    info.api_version = 2;
+    await press('refresh');
+    check(get('exit').disabled && get('apply').disabled && get('health').dataset.error === 'true',
+      'S19', '不兼容服务不允许修改设置');
+  }
+  finally {
+    ({ request, saveServiceSettings } = original);
+    await press('refresh');
   }
 }
 
@@ -100,6 +154,7 @@ async function qaSettings(window, check) {
     check(!get('prefs').closest('[hidden]') && get('idle').value === '300' && get('reserve').value === '5120',
       'S03', '直接进入设置并从回环服务读取当前参数');
     await qaComponents(get, w, check, waitFor);
+    await qaIdleExit(get, check, waitFor);
     get('tier').value = 'standard';
     get('tier').dispatchEvent(new w.Event('change'));
     const echo = await request('/echo','local-test','C:/synthetic.pdf');

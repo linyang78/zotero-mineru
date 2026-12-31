@@ -25,6 +25,7 @@
   </div>
   <section id="mu-components">
     <h2 data-en="Components for Windows">Windows 组件管理</h2>
+    <p id="mu-versions"></p>
     <div class="row">
       <label for="mu-plan" data-en="Components">组件方案</label>
       <select id="mu-plan">
@@ -65,16 +66,21 @@
     <h2 data-en="Local MinerU">MinerU 本地识别</h2>
     <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh" data-en="Check Service">检查服务</button>
       <button id="mu-start" disabled="disabled" data-en="Start Managed Service">启动托管服务</button>
-      <label for="mu-tier" data-en="Default quality">默认精度</label>
-      <select id="mu-tier"><option value="advanced" data-en="Advanced">高精度 Advanced</option><option value="standard" data-en="Standard">均衡 Standard</option></select>
+      <button id="mu-repair" disabled="disabled" data-en="Preview Service Repair">预览服务修复</button>
     </div>
     <p id="mu-health" role="status" data-en="Checking the local service…">正在检查本机服务…</p>
     <div class="row">
-      <label for="mu-idle" data-en="Unload after (s)">空闲卸载（秒）</label><input type="number" id="mu-idle" min="30" max="3600" disabled="disabled"/>
+      <label for="mu-tier" data-en="Default quality">默认精度</label>
+      <select id="mu-tier"><option value="advanced" data-en="Advanced">高精度 Advanced</option><option value="standard" data-en="Standard">均衡 Standard</option></select>
+      <label for="mu-idle" data-en="Unload GPU after (s)">空闲卸载模型（秒）</label><input type="number" id="mu-idle" min="30" max="3600" disabled="disabled"/>
       <label for="mu-reserve" data-en="Reserve VRAM (MiB)">预留显存（MiB）</label><input type="number" id="mu-reserve" min="4096" max="16384" disabled="disabled"/>
+    </div>
+    <div class="row">
+      <label for="mu-exit" data-en="Exit idle service after (s)">服务闲置退出（秒）</label>
+      <input type="number" id="mu-exit" min="0" max="86400" aria-describedby="mu-exit-help" disabled="disabled"/>
       <button id="mu-apply" disabled="disabled" data-en="Apply Settings">应用调度</button>
     </div>
-    <p data-en="Scheduling applies to all local clients. Local parsing keeps your documents on this computer.">调度设置对本机所有客户端生效。右键选择本地识别时不会上传文档。</p>
+    <p id="mu-exit-help" data-en="These settings apply to all clients. Set 0 to keep the service running, or 300–86400 seconds without active clients or jobs. Zotero starts the managed service on demand.">设置对本机所有客户端生效。设为 0 保持服务运行，或设为 300–86400 秒，仅在没有活动客户端和任务时退出。Zotero 会按需启动托管服务。</p>
   </section>
   <section>
     <h2 data-en="MinerU Cloud">MinerU 官方云端</h2>

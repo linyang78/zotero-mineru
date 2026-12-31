@@ -1,21 +1,27 @@
+import asyncio
 import secrets
+import socket
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from typing import Literal
+from uuid import uuid4
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import cloud
 from agentero.bridge import create_router
 from engine import Jobs, ROOT, TOKEN, Tier, Priority
-from status import service_build
+from status import identity, service_build
 
 BUILD = service_build()
+HEARTBEAT_TTL = 90
+IDLE_CHECK_SECONDS = 5
 
 
 class Input(BaseModel):
@@ -33,13 +39,50 @@ class Control(BaseModel):
     secondary_idle_seconds: int | None = None
     max_workers: int | None = None
     reserve_mib: int | None = None
+    service_idle_seconds: int | None = None
 
 
-def create_app(jobs, token, gpu):
+class Heartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    client_id: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")
+    active: bool = True
+
+
+def create_app(jobs, token, gpu, *, install_id=None):
+    clients = {}
+    last_active = monotonic()
+
+    def count_clients():
+        now = monotonic()
+        for key in [key for key, expires in clients.items() if expires <= now]:
+            del clients[key]
+        return len(clients)
+
+    def request_exit():
+        jobs.stopping = True
+        app.state.server.should_exit = True
+
+    async def check_idle():
+        nonlocal last_active
+        while True:
+            await asyncio.sleep(IDLE_CHECK_SECONDS)
+            with jobs.lock:
+                limit = jobs.scheduler.settings.get("service_idle_seconds", 0)
+                if not limit or count_clients() or any(counts().values()):
+                    last_active = monotonic()
+                elif not jobs.stopping and monotonic() - last_active >= limit:
+                    request_exit()
+                    return
+
     @asynccontextmanager
     async def lifespan(app):
         try:
-            yield
+            async with asyncio.TaskGroup() as tasks:
+                watcher = tasks.create_task(check_idle())
+                try:
+                    yield
+                finally:
+                    watcher.cancel()
         finally:
             jobs.shutdown()
 
@@ -48,8 +91,11 @@ def create_app(jobs, token, gpu):
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
     def auth(authorization: str = Header(default="")):
+        nonlocal last_active
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(401, "需要本机访问令牌")
+        with jobs.lock:
+            last_active = monotonic()
 
     def submission():
         # Account for multipart reads and hashing before there is a job ID.
@@ -74,11 +120,25 @@ def create_app(jobs, token, gpu):
             queue = counts()
             remote = Counter(job["status"] for job in jobs.jobs.values() if job.get("provider") == "cloud")
             return {"status": "stopping" if jobs.stopping else "ok", "gpu": gpu, "engine": "lmdeploy",
+                    "api_version": 1, "install_id": install_id, "clients": count_clients(),
+                    "service_idle_seconds": jobs.scheduler.settings.get("service_idle_seconds", 0),
+                    "heartbeat_ttl": HEARTBEAT_TTL,
                     "cloud": {"configured": cloud.configured(), "model": "vlm", "token_setup": True,
                               "queued": remote["queued"], "running": remote["running"]},
                     "build": BUILD, "started_at": started, "queue": queue,
                     "idle": not jobs.stopping and not any(queue.values()),
                     "scheduler": jobs.scheduler.status()}
+
+    @app.post("/heartbeat", dependencies=[Depends(auth)])
+    def heartbeat(beat: Heartbeat):
+        with jobs.lock:
+            if jobs.stopping:
+                raise HTTPException(503, "服务正在停止，暂不接受客户端。")
+            if beat.active:
+                clients[beat.client_id] = monotonic() + HEARTBEAT_TTL
+            else:
+                clients.pop(beat.client_id, None)
+            return {"status": "ok", "clients": count_clients(), "heartbeat_ttl": HEARTBEAT_TTL}
 
     @app.post("/settings/cloud-token", dependencies=[Depends(auth)])
     async def set_cloud_token(request: Request):
@@ -124,12 +184,13 @@ def create_app(jobs, token, gpu):
             raise HTTPException(404, "任务不存在，服务重启后请重新提交。") from exc
 
     @app.post("/stop", dependencies=[Depends(auth)])
-    def stop():
+    def stop(request: Request):
         with jobs.lock:
-            if any(counts().values()):
-                raise HTTPException(409, "仍有任务准备、排队或识别中，完成后再停止服务。")
-            jobs.stopping = True
-            app.state.server.should_exit = True
+            if request.query_params.get("install_id", install_id) != install_id:
+                raise HTTPException(409, "服务安装标识不匹配。")
+            if count_clients() or any(counts().values()):
+                raise HTTPException(409, "仍有活动客户端或任务，完成后再停止服务。")
+            request_exit()
         return {"status": "stopping"}
 
     app.include_router(create_router(jobs.submit_pdf, jobs.lookup, submission),
@@ -137,7 +198,16 @@ def create_app(jobs, token, gpu):
     return app
 
 
-if __name__ == "__main__":
+def serve(listener):
+    local = ROOT / ".local"
+    local.mkdir(exist_ok=True)
+    marker = local / "installation-id"
+    if not marker.exists():
+        with marker.open("x", encoding="ascii") as file:
+            file.write(uuid4().hex)
+    install_id = identity(ROOT)
+    if not install_id:
+        raise RuntimeError("服务安装标识异常，请修复安装。")
     TOKEN.parent.mkdir(parents=True, exist_ok=True)
     if not TOKEN.exists():
         with TOKEN.open("x", encoding="ascii") as file:
@@ -147,8 +217,21 @@ if __name__ == "__main__":
         raise RuntimeError("本机令牌异常，请检查 " + str(TOKEN))
     jobs = Jobs(ROOT / "outputs", config_path=ROOT / ".local" / "scheduler.json")
     gpu = jobs.scheduler.monitor.name
-    print(f"Zotero MinerU | {gpu} | http://127.0.0.1:18765", flush=True)
-    app = create_app(jobs, token, gpu)
-    config = uvicorn.Config(app, host="127.0.0.1", port=18765, access_log=False, proxy_headers=False)
+    host, port = listener.getsockname()
+    print(f"Zotero MinerU | {gpu} | http://{host}:{port}", flush=True)
+    app = create_app(jobs, token, gpu, install_id=install_id)
+    config = uvicorn.Config(app, host=host, port=port, access_log=False, proxy_headers=False)
     app.state.server = uvicorn.Server(config)
-    app.state.server.run()
+    app.state.server.run(sockets=[listener])
+
+
+if __name__ == "__main__":
+    # Claim the port before creating credentials, workers or output directories.
+    with socket.socket() as listener:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            listener.bind(("127.0.0.1", 18765))
+        except OSError:
+            raise SystemExit("18765 端口已被占用，请检查服务状态。") from None
+        serve(listener)

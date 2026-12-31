@@ -70,7 +70,8 @@ class Slot:
     closing: bool = False
 
 
-DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, max_workers=2)
+DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, max_workers=2,
+                service_idle_seconds=0)
 
 
 class Scheduler:
@@ -105,9 +106,11 @@ class Scheduler:
 
     @staticmethod
     def _validated(settings):
-        bounds = {"idle_seconds":(30, 3600), "secondary_idle_seconds":(5, 300),
+        bounds = {"idle_seconds":(30, 3600), "secondary_idle_seconds":(5, 300), "service_idle_seconds":(300, 86400),
                   "reserve_mib":(4096, 16384), "max_workers":(1, 2)}
         for name, value in settings.items():
+            if name == "service_idle_seconds" and type(value) is int and value == 0:
+                continue
             if name not in bounds or type(value) is not int or not bounds[name][0] <= value <= bounds[name][1]:
                 raise ValueError("调度设置无效。")
         return settings
@@ -162,7 +165,7 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
-        return dict(server_version="1.9.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
+        return dict(server_version="1.10.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)
 

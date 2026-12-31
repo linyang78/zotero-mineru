@@ -6,11 +6,14 @@ import subprocess
 import sys
 import time
 from collections import deque
+from contextlib import suppress
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 
 from engine import ROOT, TOKEN
+from status import check_health
 
 SERVICE = "http://127.0.0.1:18765"
 
@@ -40,8 +43,11 @@ def response_data(response):
 
 def stop():
     try:
-        response = httpx.post(SERVICE + "/stop", trust_env=False, headers=authorization())
-        response_data(response)
+        with httpx.Client(base_url=SERVICE, trust_env=False) as client:
+            info = response_data(client.get("/health"))
+            check_health(info, ROOT)
+            params = {"install_id": info["install_id"]} if "install_id" in info else {}
+            response_data(client.post("/stop", params=params, headers=authorization()))
     except (FileNotFoundError, httpx.ConnectError):
         return
     except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
@@ -58,26 +64,35 @@ def documents(paths):
 
 def connect(client, *, start=False):
     process = None
-    for _ in range(90):
+    for attempt in range(30):
         try:
-            info = response_data(client.get("/health"))
-            if info.get("status") == "stopping":
-                raise RuntimeError("本机服务正在停止，请稍后重试。")
-            if (info.get("engine") != "lmdeploy" or info.get("status") != "ok"
-                    or not isinstance(info.get("gpu"), str) or not info["gpu"]):
-                raise RuntimeError("18765 端口已被其他程序占用。")
+            info = response_data(client.get("/health", timeout=3))
+            check_health(info, ROOT)
             return info
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
+        except httpx.TimeoutException:
+            raise RuntimeError("本机服务响应超时，请检查 18765 端口。") from None
         except httpx.ConnectError:
             if not start:
                 raise RuntimeError("服务未启动，请运行 start.cmd。") from None
             if process is None:
                 process = subprocess.Popen(
-                    [ROOT / ".venv/Scripts/python.exe", "-X", "utf8", "-u", "server.py"],
-                    cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE)
-            if process.poll() is not None:
+                    [ROOT / ".venv/Scripts/python.exe", "-B", "-X", "utf8", "-u", "server.py"],
+                    cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # A simultaneous starter may already own the listening socket.
+            elif attempt >= 8 and process.poll() is not None:
                 break
-            time.sleep(1)
-    raise RuntimeError("服务启动失败，请运行 start.cmd 查看错误。")
+            time.sleep(.5)
+    raise RuntimeError("服务启动失败或超时，请运行 start.cmd 查看错误。")
+
+
+def heartbeat(client_id, active=True):
+    with httpx.Client(base_url=SERVICE, trust_env=False, timeout=3) as client:
+        if connect(client).get("api_version") == 1:
+            payload = {"client_id": client_id, "active": active}
+            return response_data(client.post("/heartbeat", json=payload, headers=authorization()))
 
 
 def duration(seconds):
@@ -133,7 +148,7 @@ def batch(paths, tier, report, *, provider="local"):
         info = connect(client, start=True)
         if provider == "cloud" and info.get("cloud", {}).get("model") != "vlm":
             raise RuntimeError("当前服务不支持官方云端，请先启动新版服务。")
-        client.headers.update(authorization())
+        headers = authorization()
         modern = isinstance(info.get("scheduler"), dict)
         priority = "interactive" if len(waiting) == 1 else "normal" if len(waiting) <= 3 else "batch"
         limit = 2 if provider == "cloud" else 4 if modern else 1
@@ -148,10 +163,10 @@ def batch(paths, tier, report, *, provider="local"):
                         payload["provider"] = "cloud"
                     if modern:
                         payload["priority"] = priority
-                    job = response_data(client.post("/jobs", json=payload))
+                    job = response_data(client.post("/jobs", json=payload, headers=headers))
                     job_id = job.get("id")
                 else:
-                    job = response_data(client.get("/jobs/" + job_id))
+                    job = response_data(client.get("/jobs/" + job_id, headers=headers))
                     if job.get("id") != job_id:
                         raise RuntimeError("服务返回的任务编号不匹配。")
                 if job.get("provider", "local") != provider and not (job.get("cached") is True and job.get("status") == "done"):
@@ -197,13 +212,23 @@ def batch(paths, tier, report, *, provider="local"):
                     report(other, "已提交 · 状态未知")
                 raise RuntimeError("批次中止 · " + reason) from exc
 
-        while waiting or pending:
-            while waiting and len(pending) < limit:
-                advance(waiting.popleft())
-            if pending:
-                time.sleep(0.5)
-                for _ in range(len(pending)):
-                    advance(*pending.popleft())
+        lease = uuid4().hex if info.get("api_version") == 1 else None
+        renew_at = 0
+        try:
+            while waiting or pending:
+                if lease and time.monotonic() >= renew_at:
+                    heartbeat(lease)
+                    renew_at = time.monotonic() + 30
+                while waiting and len(pending) < limit:
+                    advance(waiting.popleft())
+                if pending:
+                    time.sleep(0.5)
+                    for _ in range(len(pending)):
+                        advance(*pending.popleft())
+        finally:
+            if lease and renew_at:
+                with suppress(OSError, RuntimeError, ValueError, httpx.HTTPError):
+                    heartbeat(lease, False)
     return failed
 
 
