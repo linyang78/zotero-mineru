@@ -11,7 +11,6 @@ from zipfile import ZipFile
 
 from build import HERE, windows_bundle
 from test import launch, new_workspace
-from headless import run_headless
 
 
 def digest(path):
@@ -113,9 +112,6 @@ def run(mode):
         config["documents"] = list(map(str, inputs))
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
-    elif mode == "restart":
-        config["knowledgeRestart"] = True
-        scripts.extend(["qa_notebook_notes.js", "qa_knowledge_index.js"])
     elif mode == "formulas":
         from qa_motor import make_motor_fixture
         pdf, labels = make_motor_fixture(root)
@@ -141,8 +137,7 @@ def run(mode):
                         "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js",
                         "qa_history.js", "qa_history_backup.js", "qa_history_dialog.js",
                         "qa_columns.js", "qa_library_status.js", "qa_collection_rules.js", "qa_reader_sidebar.js",
-                        "qa_docx.js", "qa_export_latex.js", "qa_export_bundle.js", "qa_formats.js",
-                        "qa_evidence.js", "qa_knowledge_index.js", "qa_knowledge.js"])
+                        "qa_docx.js", "qa_export_latex.js", "qa_export_bundle.js", "qa_formats.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":
@@ -176,14 +171,6 @@ def run(mode):
     result = json.loads((root / "qa.json").read_bytes())
     if "error" in result:
         raise AssertionError(result["error"])
-    if mode == "restart":
-        assert not result["reopened"] and all(c["pass"] for c in result["checks"])
-        run_headless(Path(os.environ["ProgramFiles"]) / "Zotero/zotero.exe", root, 90)
-        again = json.loads((root / "qa.json").read_bytes())
-        if "error" in again:
-            raise AssertionError(again["error"])
-        assert again["reopened"] and {"KIR1", "KIR2", "KIR3", "NIR1", "NIR2"} <= {c["id"] for c in again["checks"]}
-        result["checks"].extend(again["checks"])
     with ZipFile(root / "production.xpi") as bundle:
         assert sorted(bundle.namelist()) == ["bootstrap.js", "locale/en-US/zotero-mineru.ftl",
                                             "manifest.json", "preferences.xhtml"]
@@ -200,5 +187,5 @@ def run(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["offline", "restart", "gpu", "ui", "transport", "formulas"])
+    parser.add_argument("mode", choices=["offline", "gpu", "ui", "transport", "formulas"])
     run(parser.parse_args().mode)

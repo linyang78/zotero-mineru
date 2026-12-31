@@ -231,9 +231,6 @@ async function qaDiagnostics(get, check, waitFor) {
     get('copy-diagnostics').click();
     check(copied.includes('GPU prewarm and simulation link') && !copied.includes('≥') && !get('upgrade').textContent,
       'DX10', '当前本地服务正确识别 GPU 联动能力');
-    check(!copied.includes('Semantic search API') &&
-      serviceSummary({...info,scheduler:{...info.scheduler,server_version:'3.0.0'}}).diagnostics.includes('requires local E5'),
-      'DX11','只在新版服务标明语义接口，模型安装状态单独核实');
     info.scheduler.server_version = '1.15.0';
     Object.assign(info, { engine:'cloud', edition:'cloud', caj:true });
     await refresh();

@@ -27,29 +27,6 @@ class LifecycleTests(unittest.TestCase):
         self.app.state.server = SimpleNamespace(should_exit=False)
         self.api = self.enterContext(TestClient(self.app, base_url="http://localhost"))
 
-    def test_local_semantic_search_protects_text_and_never_creates_a_job(self):
-        data = {"query": "test-private-query", "passages": ["test-private-passage"]}
-        post = lambda value: self.api.post("/semantic", json=value)
-        with patch("server.semantic_search", return_value=[0.85]) as score:
-            self.assertEqual(post(data).status_code, 401)
-            self.api.headers["Authorization"] = "Bearer test"
-            for invalid in (dict(data, provider="cloud"), dict(data, passages="wrong"), dict(data, query=123)):
-                failure = post(invalid)
-                self.assertEqual(failure.status_code, 400)
-                self.assertNotIn("test-private", failure.text)
-            score.assert_not_called()
-            success = post(data)
-            self.assertEqual(success.json(), {"scores": [0.85]})
-            self.assertEqual(success.headers["cache-control"], "no-store")
-            score.assert_called_once_with(data["query"], data["passages"])
-            score.side_effect = RuntimeError("test-private-passage")
-            failure = post(data)
-            self.assertEqual(failure.status_code, 503)
-            self.assertNotIn("test-private", failure.text)
-        self.assertEqual(post(dict(data, query=" ")).status_code, 400)
-        self.assertEqual(self.jobs.preparing, 0)
-        self.assertFalse(self.jobs.jobs)
-
     def test_heartbeat_expiry_release_auth_and_ownership(self):
         data = self.api.get("/health").json()
         self.assertEqual(data["service_idle_seconds"], 0)

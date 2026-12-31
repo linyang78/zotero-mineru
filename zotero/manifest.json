@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotero MinerU",
-  "version": "3.0.0",
+  "version": "2.6.0",
   "description": "Parse PDF and CAJ files locally or in MinerU Cloud, export Markdown and images, and upload selected papers to Gemini Notebook.",
   "applications": {
     "zotero": {

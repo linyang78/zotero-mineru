@@ -14,10 +14,7 @@ Zotero.uiReadyPromise.then(async () => {
     const window = Zotero.getMainWindow();
     await Zotero.Promise.delay(500);
     check(menuID && !Zotero.Prefs.get('sync.autoSync'), 'I01', '插件已注册，临时配置与临时数据库匹配，自动同步已关闭');
-    result.reopened=mode==='restart' && await IOUtils.exists(PathUtils.join(root,'qa.json'));
-    if (result.reopened) check(setting('language')==='zh-CN' && uiLanguage()==='zh-CN',
-      'I03','重启后保留已选择的插件语言');
-    else check(!setting('language') && uiLanguage() === (/^zh\b/i.test(Zotero.locale) ? 'zh-CN' : 'en'),
+    check(!setting('language') && uiLanguage() === (/^zh\b/i.test(Zotero.locale) ? 'zh-CN' : 'en'),
       'I02', '未配置语言时跟随 Zotero 当前语言');
     Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
     if (mode === 'gpu') await qaGpu(window, root, check, result);
@@ -29,16 +26,6 @@ Zotero.uiReadyPromise.then(async () => {
     if (mode === 'transport') {
       await qaTransport(window, root, check);
       await qaSettings(window, check);
-    }
-    if (mode === 'restart') {
-      if(result.reopened) {
-        await qaNotebookNotesReopen(window,root,check);
-        await qaKnowledgeReopen(window,root,check);
-      }
-      else {
-        await qaNotebookNotes(window,root,check);
-        await qaKnowledgeIndex(window,root,check);
-      }
     }
     if (mode === 'offline') {
       await qaFiles(window, root, check);
@@ -68,9 +55,6 @@ Zotero.uiReadyPromise.then(async () => {
       await qaExportLatex(window,root,check);
       await qaExportBundle(window,root,check);
       await qaFormats(window,root,check);
-      await qaKnowledgeIndex(window,root,check);
-      await qaEvidence(window,root,check);
-      await qaKnowledge(window,root,check);
     }
   }
   catch (e) {

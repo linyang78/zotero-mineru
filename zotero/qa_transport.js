@@ -8,8 +8,6 @@ async function qaTransport(window, root, check) {
   await IOUtils.writeUTF8(tokenFile, ' local-test\n');
   const batch = {};
   const token = await credentials(batch);
-  const legacy=await error(taskRequest('/semantic',{query:'synthetic',passages:['synthetic']}));
-  check(legacy instanceof ServiceError && legacy.message.includes('3.0.0'),'L08','旧版本服务不接收语义检索正文');
   const oldService = await error(taskRequest('/pages',{region:[.2,.3,.7,.8]}));
   check(oldService instanceof ServiceError && oldService.message.includes('2.1.0'),
     'L07', '旧服务不尝试框选或退化为整页请求');

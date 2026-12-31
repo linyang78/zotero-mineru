@@ -6,19 +6,6 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
-## Local research library in 3.0
-
-Select parsed documents in your personal library. Open **Tools → MinerU Local Research Library** and choose **Index selected items**. Choose a search mode and enter a term. Use **Check page** on a result to open its PDF and Markdown workspace. A result with no reliable page boundary links to the document without claiming a page.
-
-- **Full text** and **Formula** search local text and LaTeX. Formula search tolerates whitespace and some subscript braces. Letter case matters.
-- **Answer with excerpts** returns matching sentences. Try “How much did PMSM torque ripple decrease?” Review the cited page for the method, load and definition. The tool does not calculate missing measurements.
-- **Compare papers** accepts an optional keyword filter. It extracts the first matching passage per paper for fields such as poles and slots, method, conditions, metric definition and reported reduction. A blank means no match. Keep different units and definitions separate.
-- **Local semantic search** is optional. It ranks passages using the [local E5 setup](docs/validation-3.0.md#optional-local-model) on the CPU. This mode alone requires the 3.0 service and separately installed model files. It sends the query and excerpts only to the authenticated loopback service. Similarity alone cannot verify a claim.
-
-The profile stores readable text and formulas in a private `zotero-mineru-knowledge-*.json` file, scoped to the Zotero account, personal library and local profile. Searches recheck files and update changed entries. Large libraries can take time to verify. Broken links, deleted items and changed sources without matching results are excluded. Add them again after repair. **Rebuild index** revisits enrolled documents. **Remove selected items** and **Clear index** leave original files and notes untouched. Clear the index before switching profiles if you no longer need that copy.
-
-The XPI update does not install service components or semantic models. [Test scope and limitations](docs/validation-3.0.md)
-
 ## Export documents in 2.6
 
 Select parsed items and right-click **MinerU: Export Documents**. Choose one format and a trusted folder. Each document gets its own new subfolder. The original **Export Markdown and Images** command remains available. The service can be offline.

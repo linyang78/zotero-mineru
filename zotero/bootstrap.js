@@ -53,10 +53,6 @@ async function startup({ id }) {
       onCommand(event) { return showLibraryStatus(event.target.ownerGlobal); }
     }, {
       menuType: 'menuitem',
-      onShowing(_, {menuElem}) { menuElem.setAttribute('label', tr('MinerU 本地论文知识库…','MinerU Local Research Library…')); },
-      onCommand(event) { return showKnowledge(event.target.ownerGlobal); }
-    }, {
-      menuType: 'menuitem',
       onShowing(_, {menuElem}) { menuElem.setAttribute('label', tr('MinerU 分类规则…','MinerU Collection Rules…')); },
       onCommand(event) { return showCollectionRules(event.target.ownerGlobal); }
     }, {
@@ -93,7 +89,6 @@ function shutdown() {
   unregisterReaderSidebar();
   unregisterColumns();
   libraryStatusDialog?.close();
-  knowledgeDialog?.close();
   for (const dialog of formatDialogs) dialog.close();
   endBatchLease();
   taskDialog?.close();
@@ -250,17 +245,11 @@ async function taskRequest(route, body) {
       (session.edition === 'cloud' || !session.serviceVersion || Services.vc.compare(session.serviceVersion, '2.1.0') < 0)) {
     throw new ServiceError(tr('框选公式需要本地 GPU 服务 2.1.0 或更高版本。', 'Region parsing requires local GPU service 2.1.0 or later.'));
   }
-  if (route === '/semantic' && (!session.serviceVersion || Services.vc.compare(session.serviceVersion, '3.0.0') < 0)) {
-    throw new ServiceError(tr('语义检索需要 3.0.0 或更高版本的本机服务。','Semantic search requires local service 3.0.0 or later.'));
-  }
   const xhr = await Zotero.HTTP.request(body ? 'POST' : 'GET', SERVICE + route, {
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body), logBodyLength: 0, responseType: 'json', successCodes: false,
     anon: true, dontCache: true, followRedirects: false, timeout: 60000, errorDelayMax: 0
   }).catch(() => null);
-  if (route === '/semantic' && xhr?.status !== 200) throw new ServiceError(tr(
-    '本机语义检索不可用。请检查服务、models/semantic 下的 E5 模型和 CPU 运行依赖。仍可使用全文和公式检索。',
-    'Local semantic search unavailable. Check the service, E5 files in models/semantic and CPU dependencies. Text and formula search remain available.'));
   if (route === '/pages' && xhr?.status === 404) throw new ServiceError(tr('局部识别需要服务 1.15.0 或更高版本。', 'Page parsing requires service 1.15.0 or later.'));
   if (xhr?.status === 404) throw new ServiceError(tr('请检查任务是否存在，任务中心需要服务 1.12.0 或更高版本。',
     'Check that the job exists. Task Center requires service 1.12.0 or later.'));

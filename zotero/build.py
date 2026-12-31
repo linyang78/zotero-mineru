@@ -14,7 +14,7 @@ WINDOWS = XPI.with_name("zotero-mineru-windows.zip")
 COMPONENT_FILES = (
     "components.ps1", "gpu.lock", "cloud.lock", "notebook.lock", "models.sha256", "requirements.txt",
     "setup.ps1", "install-caj.ps1", "download.py", "zotero/manifest.json", "zotero/qa_documents.py",
-    "job_store.py", "review_pages.py", "semantic.py",
+    "job_store.py", "review_pages.py",
     "agentero/bridge.py", "agentero/configure.py", "server.py", "service_update.py", "engine.py", "cloud.py",
     "scheduler.py", "gpu_policy.py", "gpu_worker.py", "doc_cost.py", "benchmark_gpu.py",
     "caj.py", "client.py", "desktop.py", "desktop_locale.py", "status.py",
@@ -70,7 +70,7 @@ def build(target=XPI, *, release=False):
                    "quality.js", "page_changes.js", "review.js", "pdf_view.js", "markdown_view.js", "workspace.js",
                    "history.js", "history_backup.js", "history_dialog.js", "columns.js", "library_status.js",
                    "collection_rules.js", "reader_sidebar.js", "docx.js", "export_latex.js", "export_bundle.js",
-                   "formats.js", "evidence.js", "knowledge_index.js", "knowledge.js")
+                   "formats.js")
         write(archive, "bootstrap.js", installer + katex() + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 
