@@ -192,6 +192,16 @@ class SchedulerPanel:
             lines.append(t("预热 ", "Prewarm ") + label)
         if state.get("adaptive_idle") and state.get("effective_idle_seconds") is not None:
             lines.append(t("当前保温 ", "Idle limit ") + str(state["effective_idle_seconds"]) + t(" 秒", " s"))
+        if state.get("simulation_link"):
+            if state.get("external_compute") is True:
+                compute = memory.get("compute_mib")
+                lines.append(t("其他 GPU 计算进程 ", "Other GPU compute processes ") + (
+                    f"{compute} MiB" if type(compute) is int and compute >= 0 else t("显存读数不可用", "VRAM unavailable")))
+                if state.get("simulation_active"):
+                    lines.append(t("正在让出显存", "Yielding VRAM"))
+            else:
+                lines.append(t("旧版联动已开启，请在调度设置中关闭并更新服务。",
+                               "Legacy monitoring is on. Disable it in scheduler settings and update the service."))
         if remote:
             key = t("已配置", "configured") if remote.get("configured") else t("未配置", "not set")
             lines.append(t("其中云端 {} 份 · Token {}", "Cloud jobs {} · Token {}").format(
@@ -236,22 +246,28 @@ class SchedulerPanel:
         if self.state.get("strategy") in strategies:
             ttk.Label(box, text=t("资源策略", "Resource strategy")).grid(row=row, column=0, sticky="w")
             strategy = ttk.Combobox(box, state="readonly", width=19,
-                values=t(("智能均衡", "极速识别", "低占用", "仿真优先"),
-                         ("Balanced", "Fast", "Low usage", "Simulation first")))
+                values=t(("智能均衡", "极速识别", "低占用", "显存优先"),
+                         ("Balanced", "Fast", "Low usage", "VRAM first")))
             strategy.current(strategies.index(self.state["strategy"]))
             strategy.grid(row=row, column=1, columnspan=2)
             row += 1
         switches = {}
+        external = self.state.get("external_compute") is True
         for name, label in [
             ("adaptive_idle", t("根据任务间隔缩短空闲保温时间", "Shorten the idle timeout based on recent jobs")),
-            ("simulation_link", t("为正在使用显存的 Maxwell / MATLAB 让出 GPU",
-                                  "Yield to Maxwell / MATLAB GPU workloads")),
+            ("simulation_link", t("为其他本地模型让出显存", "Yield VRAM to other local models")),
         ]:
-            if name in self.state:
+            if name in self.state and (name != "simulation_link" or external):
                 switches[name] = tk.BooleanVar(win, self.state[name])
                 ttk.Checkbutton(box, text=label, variable=switches[name]).grid(
                     row=row, column=0, columnspan=3, sticky="w", pady=4)
                 row += 1
+        disable_legacy = None
+        if not external and self.state.get("simulation_link"):
+            disable_legacy = tk.BooleanVar(win, False)
+            ttk.Checkbutton(box, text=t("关闭旧版联动", "Turn off legacy monitoring"), variable=disable_legacy).grid(
+                row=row, column=0, columnspan=3, sticky="w", pady=4)
+            row += 1
 
         def save():
             options = {}
@@ -271,11 +287,23 @@ class SchedulerPanel:
             if strategy is not None:
                 options["strategy"] = strategies[strategy.current()]
             options.update({key: var.get() for key, var in switches.items()})
+            if disable_legacy is not None and disable_legacy.get():
+                options["simulation_link"] = False
+            if options.get("simulation_link") and self.state.get("external_compute") is not True:
+                messagebox.showerror(t("服务已变化", "Service changed"),
+                    t("请更新服务并重新打开调度设置。", "Update the service and reopen scheduler settings."), parent=win)
+                return
             win.destroy()
             self.fetch("configure", **options)
 
-        note = t("第二实例空闲 {} 秒后卸载。实际并发受显存和实测结果限制。",
-                 "The second worker unloads after {} idle seconds. Available VRAM and benchmarks limit concurrency.")
+        note = t("第二实例空闲 {} 秒后卸载。显存优先采用单并发，并增加显存预留。",
+                 "The second worker unloads after {} idle seconds. VRAM first runs one job at a time and reserves more memory.")
+        if external:
+            note += t("\n按 MinerU 以外的 GPU 计算进程的显存占用让出资源。可能包含非模型任务，不会停止其他进程。",
+                      "\nUses VRAM occupied by GPU compute processes outside MinerU. These may include non-model workloads. Other processes are never stopped.")
+        else:
+            note += t("\n请更新本机服务至支持其他 GPU 计算进程监测的版本（2.6.1）。",
+                      "\nUpdate to a service with external GPU compute monitoring (2.6.1).")
         ttk.Label(box, text=note.format(self.state["secondary_idle_seconds"]),
                   foreground="#536881", wraplength=440).grid(row=row, column=0, columnspan=3, pady=12)
         ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=row+1, column=1)

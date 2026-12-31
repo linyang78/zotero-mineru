@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 from build import HERE, windows_bundle
 from test import launch, new_workspace
+from headless import run_headless
 
 
 def digest(path):
@@ -112,6 +113,8 @@ def run(mode):
         config["documents"] = list(map(str, inputs))
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
+    elif mode == "restart":
+        scripts.extend(["qa_notebook_notes.js"])
     elif mode == "formulas":
         from qa_motor import make_motor_fixture
         pdf, labels = make_motor_fixture(root)
@@ -171,6 +174,14 @@ def run(mode):
     result = json.loads((root / "qa.json").read_bytes())
     if "error" in result:
         raise AssertionError(result["error"])
+    if mode == "restart":
+        assert not result["reopened"] and all(c["pass"] for c in result["checks"])
+        run_headless(Path(os.environ["ProgramFiles"]) / "Zotero/zotero.exe", root, 90)
+        again = json.loads((root / "qa.json").read_bytes())
+        if "error" in again:
+            raise AssertionError(again["error"])
+        assert again["reopened"] and {"NIR1", "NIR2"} <= {c["id"] for c in again["checks"]}
+        result["checks"].extend(again["checks"])
     with ZipFile(root / "production.xpi") as bundle:
         assert sorted(bundle.namelist()) == ["bootstrap.js", "locale/en-US/zotero-mineru.ftl",
                                             "manifest.json", "preferences.xhtml"]
@@ -187,5 +198,5 @@ def run(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["offline", "gpu", "ui", "transport", "formulas"])
+    parser.add_argument("mode", choices=["offline", "restart", "gpu", "ui", "transport", "formulas"])
     run(parser.parse_args().mode)

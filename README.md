@@ -6,6 +6,16 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## Version 2.6.1 and the withdrawal of 3.0.0
+
+Version 3.0.0 has been withdrawn. Version 2.6.1 keeps document parsing, review, Gemini Notebook and export features. The local research library and its semantic search service have been removed. Existing local index files are left untouched.
+
+- **Using 2.6.0 or earlier** — use Check for Updates in the Zotero plugin manager. Automatic updates work with the public feed included since 1.8.0.
+- **Already using 3.0.0** — Zotero will not downgrade automatically. Download the [2.6.1 XPI](https://github.com/linyang78/zotero-mineru/releases/download/v2.6.1/zotero-mineru.xpi). In **Tools → Plugins → gear → Install Plugin From File**, select the XPI and confirm installation over the existing extension. Keep your profile and linked outputs.
+- **Local service** — changing the XPI does not replace the service. For managed installs, wait until idle, select the original component folder and edition, then choose **Update → Check and Preview → Confirm Plan**. Verify the target is 2.6.1. Only an explicit Update permits the managed 3.0.0 to 2.6.1 transition. Source installations should use a fresh [2.6.1 source folder](https://github.com/linyang78/zotero-mineru/archive/refs/tags/v2.6.1.zip) and keep existing output directories.
+
+Use **Yield VRAM to other local models** in Task Center with the 2.6.1 service. This optional control responds to other GPU compute processes. [How it works](#gpu-management-and-cli)
+
 ## Export documents in 2.6
 
 Select parsed items and right-click **MinerU: Export Documents**. Choose one format and a trusted folder. Each document gets its own new subfolder. The original **Export Markdown and Images** command remains available. The service can be offline.
@@ -195,17 +205,17 @@ Keep the private `.outputs-jobs.sqlite3` database beside `outputs`. It stores so
 
 ## GPU management and CLI
 
-### Warm-up and simulation workloads in 2.2
+### Prewarming and sharing GPU memory
 
 With a local GPU service version 2.2.0 or later, open **Tools → MinerU Task Center**. The desktop scheduler has the same controls. Settings are shared by clients of that installation.
 
 - **Warm up GPU** uses a generated page when the local queue is idle and unpaused. No document is selected or uploaded. This moves model loading ahead of the first real job and consumes VRAM. **Release GPU** cancels warm-up and pauses local work. Resume explicitly when ready.
-- **Adaptive idle timeout** can shorten the configured unload delay when jobs arrive close together or VRAM is tight. It never extends your limit. **Simulation first** continues to unload idle workers immediately.
-- **Simulation link** is optional. It watches dedicated GPU memory attributed to known MATLAB, Maxwell and Ansys Electronics Desktop processes on Windows. It holds new work under pressure, releases workers if demand persists and waits for a stable 30-second window before resuming eligible work. A manual pause stays in effect. No other application is controlled or stopped.
+- **Adaptive idle timeout** can shorten the configured unload delay when jobs arrive close together or VRAM is tight. It never extends your limit. **VRAM first** continues to unload idle workers immediately.
+- **Yield VRAM to other local models** requires the 2.6.1 service. It monitors dedicated memory used by other compute processes on the first NVIDIA GPU. It excludes this service and its workers. At 1,024 MiB, or at 256 MiB with rising memory pressure, new work waits. After two seconds of sustained demand MinerU releases its own workers. Interrupted documents return to the queue. Automatic recovery requires 30 stable seconds. Manual pauses remain in effect.
 
-The switches default to off. Memory readings are sampled. Attribution can be unavailable, especially with multiple GPUs. For a large simulation, explicitly release the GPU and verify free memory before starting. Task Center separates queue time, estimates, actual seconds per page and service-session memory peaks. A cache hit has no new inference rate. See the [2.2 measurements](docs/validation-2.2.md).
+The switches default to off on new installations. An existing monitoring preference is carried forward. Compute processes may include non-model workloads. A model sharing a graphics context can be missed. Unavailable counters leave general free-memory safeguards active. For large local models, release the GPU manually and check the available memory first. Task Center separates queue time, estimates, actual seconds per page and session peaks. See the [performance measurements](docs/validation-2.2.md).
 
-Choose Balanced, Fast, Low usage or Simulation first in Task Center or the desktop scheduler. Fast still requires measured headroom. Low usage limits concurrency and unloads early. Simulation first increases the reserve and unloads idle workers immediately. Use **Release GPU** for explicit control. Optional calibration in Task Center uses generated documents only. Start with no active jobs or loaded models and at least 16 GiB free. It saves a machine-specific report and enables only modes that pass the speed, memory and output checks. Recalibrate after a hardware, driver or runtime change.
+Choose Balanced, Fast, Low usage or VRAM first in Task Center or the desktop scheduler. Fast still requires measured headroom. Low usage limits concurrency and unloads early. VRAM first increases the reserve and unloads idle workers immediately. Use **Release GPU** for explicit control. Optional calibration in Task Center uses generated documents only. Start with no active jobs or loaded models and at least 16 GiB free. It saves a machine-specific report and enables only modes that pass the speed, memory and output checks. Recalibrate after a hardware, driver or runtime change.
 
 Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check. The server loads weights on demand and unloads idle workers after five minutes by default. The optional second instance expires after 30 seconds. New deployments start conservatively. Use `benchmark_gpu.py` to compare serial, shared-model and dual-process execution. Review the measured report before saving it as `.local/gpu-profile.json` and restarting an idle server. Automatic concurrency requires matching hardware and runtime fingerprints, consistent results, and measured gains.
 
@@ -217,7 +227,7 @@ Use `desktop.cmd` for standalone batches and `status.cmd` for a read-only check.
 .\.venv\Scripts\python.exe client.py --resume
 ```
 
-Release pauses the local queue and waits for the GPU workers to exit. Interrupted documents restart from their snapshots on resume. For a large simulation, confirm sufficient free memory before starting. There is a delay between a change in VRAM use and automatic release. Use `stop.cmd` to shut down an idle service.
+Release pauses the local queue and waits for the GPU workers to exit. Interrupted documents restart from their snapshots on resume. For another large model, confirm sufficient free memory before starting. There is a delay between a change in VRAM use and automatic release. Use `stop.cmd` to shut down an idle service.
 
 ## Privacy and testing
 

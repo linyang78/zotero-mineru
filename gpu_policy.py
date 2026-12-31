@@ -2,12 +2,16 @@
 
 import ctypes as ct
 import hashlib
+import uuid
 from collections import deque
 from dataclasses import dataclass
 
 MIB = 1024**2
-SIMULATORS = {"matlab.exe", "matlabworker.exe", "ansysedt.exe", "ansysedt-ng.exe",
-              "maxwell.exe", "maxwell2d.exe", "maxwell3d.exe"}
+
+
+class _GPUProcess(ct.Structure):
+    _fields_ = [("pid", ct.c_uint32), ("used", ct.c_uint64),
+                ("gpu_instance", ct.c_uint32), ("compute_instance", ct.c_uint32)]
 
 
 class _CounterItem(ct.Structure):
@@ -48,7 +52,7 @@ class Monitor:
         except (AttributeError, OSError):
             pass
 
-    def _dedicated(self, pids, *, partial=False):
+    def _dedicated(self, pids, *, adapter=None):
         if not pids:
             return 0
         if not self._pdh or self._pdh.PdhCollectQueryData(self._query):
@@ -66,22 +70,85 @@ class Monitor:
             if item.status not in (0, 1) or not item.name.startswith("pid_"):
                 continue
             pid = int(item.name.split("_", 2)[1])
-            if pid in pids:
-                usage[pid] = usage.get(pid, 0) + item.value
-        return sum(usage.values()) // MIB if partial or usage.keys() == pids else None
+            if pid not in pids or item.value < 0:
+                continue
+            if adapter is not None:
+                # GPU Process Memory may include other display adapters for the same PID.
+                fields = item.name.split("_")
+                if len(fields) != 7 or fields[2] != "luid" or fields[5] != "phys":
+                    continue
+                luid = int(fields[3], 16) << 32 | int(fields[4], 16)
+                node = int(fields[6])
+                if luid != adapter[0] or not 0 <= node < 32 or not adapter[1] & (1 << node):
+                    continue
+            usage[pid] = usage.get(pid, 0) + item.value
+        return sum(usage.values()) // MIB if usage.keys() == pids else None
 
-    def simulation_mib(self):
-        """An open application alone is not evidence of GPU work."""
+    def _processes(self, kind):
+        read = getattr(self._nv, "nvmlDeviceGet" + kind + "RunningProcesses_v3")
+        count = ct.c_uint32(64)
+        for _ in range(3):
+            items = (_GPUProcess * count.value)()
+            status = read(self._gpu, ct.byref(count), items)
+            if not status:
+                return {p.pid: None if p.used == 2**64 - 1 else p.used // MIB
+                        for p in items[:count.value] if p.pid}
+            if status != 7 or count.value > 32768:  # NVML_ERROR_INSUFFICIENT_SIZE
+                break
+            count.value += 16
+        raise OSError("GPU process counters unavailable")
+
+    def _adapter(self):
+        # Match the NVML UUID to the Windows counter LUID without creating a CUDA context.
+        if hasattr(self, "_adapter_id"):
+            return self._adapter_id
+        name = ct.create_string_buffer(128)
+        cuda = ct.WinDLL("nvcuda.dll", winmode=0x800)
+        count, device = ct.c_int(), ct.c_int()
+        if (self._nv.nvmlDeviceGetUUID(self._gpu, name, len(name)) or cuda.cuInit(0)
+                or cuda.cuDeviceGetCount(ct.byref(count))):
+            return None
+        for index in range(count.value):
+            raw = ct.create_string_buffer(16)
+            if cuda.cuDeviceGet(ct.byref(device), index) or cuda.cuDeviceGetUuid(raw, device):
+                continue
+            if name.value.decode().lower() != "gpu-" + str(uuid.UUID(bytes=raw.raw)):
+                continue
+            luid, mask = ct.c_uint64(), ct.c_uint32()
+            if not cuda.cuDeviceGetLuid(ct.byref(luid), ct.byref(mask), device) and mask.value:
+                self._adapter_id = (luid.value, mask.value)
+                return self._adapter_id
+        return None
+
+    @staticmethod
+    def _owned_pids():
+        import psutil
         try:
-            import psutil
-        except ImportError:
+            service = psutil.Process()
+            return {service.pid, *(p.pid for p in service.children(recursive=True))}
+        except psutil.Error as exc:
+            raise OSError("Worker identity unavailable") from exc
+
+    def external_compute_mib(self, pids=()):
+        """Exclude graphics contexts and this service's worker and calibration processes."""
+        if not self._nv:
             return None
         try:
-            pids = {p.pid for p in psutil.process_iter(["name"])
-                    if (p.info["name"] or "").lower() in SIMULATORS}
-            return self._dedicated(pids, partial=True)
-        except (psutil.Error, OSError, ValueError):
-            return None
+            compute = self._processes("Compute")
+            if not compute:
+                return 0
+            others = compute.keys() - self._processes("Graphics").keys() - set(pids)
+            if not others:
+                return 0
+            others -= self._owned_pids()
+            if all(compute[pid] is not None for pid in others):
+                return sum(compute[pid] for pid in others)
+            adapter = self._adapter()
+            if adapter is not None:
+                return self._dedicated(others, adapter=adapter)
+        except (AttributeError, ImportError, OSError, ValueError):
+            pass
+        return None
 
     def sample(self, pids=()):
         data = dict(total_mib=None, free_mib=None, utilization=None, worker_mib=None)
@@ -127,8 +194,8 @@ class Policy:
         self._workers = 0
         self._peak = 0
         self.simulation_active = False
-        self._sim_since = None
-        self._sim_until = 0
+        self._pressure_since = None
+        self._yield_until = 0
 
     def decide(self, memory, *, now, workers, backlog, active=0, heavy=False,
                reserve_mib=5120, max_workers=2, dual_verified=False, shared_verified=False,
@@ -137,8 +204,8 @@ class Policy:
         own, util = memory.get("worker_mib"), memory.get("utilization")
         if not simulation_link:
             self.simulation_active = False
-            self._sim_since = None
-            self._sim_until = 0
+            self._pressure_since = None
+            self._yield_until = 0
         if workers != self._workers:
             self._workers = workers
             self._samples.clear()
@@ -148,7 +215,7 @@ class Policy:
             self._samples.clear()
             self._expand_at = now + 30
             if self.simulation_active:
-                self._sim_until = now + 30
+                self._yield_until = now + 30
             return Decision(0, reason="无法获取显存，等待恢复")
 
         # A drop in free VRAM alone can be our own model loading.
@@ -177,24 +244,24 @@ class Policy:
             reserve = max(reserve, 8192)
             if spike and workers:
                 self._recover_at = now + 30
-                return Decision(0, True, "仿真优先，检测到外部显存需求增长")
+                return Decision(0, True, "显存优先，检测到外部显存需求增长")
         if simulation_link:
-            simulation = memory.get("simulation_mib")
-            pressure = simulation is not None and (simulation >= 1024 or
-                       (simulation >= 256 and (spike or free < reserve + 2048)))
+            compute = memory.get("compute_mib")
+            pressure = compute is not None and (compute >= 1024 or
+                       (compute >= 256 and (spike or free < reserve + 2048)))
             if pressure:
-                if self._sim_since is None:
-                    self._sim_since = now
-                self._sim_until = now + 30
+                if self._pressure_since is None:
+                    self._pressure_since = now
+                self._yield_until = now + 30
             else:
-                self._sim_since = None
-                if self.simulation_active and (simulation is None or spike or free < reserve
+                self._pressure_since = None
+                if self.simulation_active and (spike or free < reserve
                         or (not workers and (free < primary + reserve or (util or 0) >= 90))):
-                    self._sim_until = now + 30
-            self.simulation_active = now < self._sim_until
+                    self._yield_until = now + 30
+            self.simulation_active = now < self._yield_until
             if self.simulation_active:
-                reason = "检测到仿真显存占用，暂停调度" if pressure else "等待仿真显存稳定"
-                if free <= 2048 or (pressure and now - self._sim_since >= 2):
+                reason = "检测到其他计算任务占用显存，暂停调度" if pressure else "等待其他计算任务的显存占用稳定"
+                if free <= 2048 or (pressure and now - self._pressure_since >= 2):
                     return Decision(0, True, reason)
                 return Decision(workers if free >= reserve else 0, reason=reason, hold=True)
         if free < 4096 or (workers < 2 and free < reserve):

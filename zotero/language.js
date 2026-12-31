@@ -26,18 +26,30 @@ function localize(root) {
   }
 }
 
+// Keep earlier wire messages distinct from the new external-compute capability.
+const legacySchedulerMessages = {
+  '检测到仿真显存占用，暂停调度': '旧版联动已暂停调度',
+  '等待仿真显存稳定': '旧版联动正在等待显存稳定',
+  '仿真让出': '旧版联动正在让出显存',
+  '仿真优先时不保留预热模型。': '显存优先时不保留预热模型。',
+  '仿真联动期间暂不支持校准。': '让出显存期间暂不支持校准。',
+  '仿真优先，检测到外部显存需求增长': '显存优先，检测到外部显存需求增长'
+};
+
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
   '等待预热': 'Waiting for warm-up',
   '正在预热': 'Warming up',
-  '检测到仿真显存占用，暂停调度': 'Simulation VRAM use detected. Scheduling paused',
-  '等待仿真显存稳定': 'Waiting for simulation VRAM usage to stabilize',
-  '仿真让出': 'Yielding to simulation',
+  '检测到其他计算任务占用显存，暂停调度': 'Other compute workloads are using VRAM. Scheduling paused.',
+  '等待其他计算任务的显存占用稳定': 'Waiting for VRAM use by other compute workloads to stabilize',
+  '旧版联动已暂停调度': 'Legacy monitoring paused scheduling',
+  '旧版联动正在等待显存稳定': 'Legacy monitoring is waiting for VRAM usage to stabilize',
+  '旧版联动正在让出显存': 'Legacy monitoring is yielding VRAM',
   '预热需要本地 GPU 服务 2.2.0 或以上版本。': 'Warm-up requires GPU service 2.2.0 or later.',
   '请在本地队列空闲且未暂停时预热。': 'Warm up when the local queue is empty and not paused.',
-  '仿真优先时不保留预热模型。': 'Simulation first does not keep a warm model.',
-  '仿真联动期间暂不支持校准。': 'Calibration unavailable while the simulation link is active.',
-  '仿真优先，检测到外部显存需求增长': 'Simulation first. External VRAM demand is increasing',
+  '显存优先时不保留预热模型。': 'VRAM first does not keep a warm model.',
+  '让出显存期间暂不支持校准。': 'Calibration is unavailable while yielding VRAM.',
+  '显存优先，检测到外部显存需求增长': 'VRAM first. External VRAM demand is increasing.',
   '显存正在释放，请等工作进程退出。': 'Releasing VRAM. Wait for workers to exit.',
   '空闲': 'Idle',
   '识别中': 'Parsing',
@@ -171,7 +183,9 @@ const serviceEnglish = {
 };
 
 function serviceText(text) {
-  if (uiLanguage() === 'zh-CN' || typeof text !== 'string') return text;
+  if (typeof text !== 'string') return text;
+  if (Object.hasOwn(legacySchedulerMessages, text)) text = legacySchedulerMessages[text];
+  if (uiLanguage() === 'zh-CN') return text;
   if (Object.hasOwn(serviceEnglish, text)) return serviceEnglish[text];
   return text.replace(/^官方 API 返回 HTTP (\d+)。$/, 'MinerU Cloud returned HTTP $1.')
     .replace(/^CAJ 转换失败或有字符缺失，请从原阅读器导出 PDF。/, 'CAJ conversion failed or lost characters. Export to PDF using the original reader. ')

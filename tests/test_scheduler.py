@@ -24,12 +24,13 @@ class Telemetry(FakeMonitor):
         self.external = 0
         self.dual = threading.Event()
         self.sampled = threading.Event()
-        self.simulation = 0
+        self.compute = 0
         self.probes = 0
 
-    def simulation_mib(self):
+    def external_compute_mib(self, pids=()):
         self.probes += 1
-        return self.simulation
+        self.excluded = set(pids)
+        return self.compute
 
     def sample(self, pids=()):
         result = super().sample(pids)
@@ -455,18 +456,30 @@ class SchedulerTests(unittest.TestCase):
         self.complete(self.take(self.submit("after-failure")))
         self.assertTrue(self.jobs.wait(5))
 
-    def test_linked_simulation_blocks_then_requeues_and_respects_pause(self):
+    def test_impossible_compute_counters_are_unavailable(self):
+        self.s.control("configure", {"simulation_link": True})
+        for amount in (-1, 74000, None):
+            self.monitor.compute = amount
+            self.advance(1)
+            with self.s.changed:
+                self.assertIsNone(self.s.memory["compute_mib"])
+                self.assertFalse(self.s.policy.simulation_active)
+
+    def test_other_model_blocks_then_requeues_and_respects_pause(self):
         self.assertEqual(self.monitor.probes, 0)
         self.s.control("configure", {"simulation_link":True})
         first, later = self.queue_batch(["first", "later"])
         task = self.take(first)
-        self.monitor.simulation = 2048
+        self.assertTrue(self.s.status()['external_compute'])
+        self.monitor.compute = 2048
         self.advance(1, external=2048)
+        with self.s.changed:
+            self.assertEqual(self.monitor.excluded, {task.worker.pid})
         self.assertFalse(task.worker.closed.is_set())
         self.advance(3, external=2048)
         self.assertTrue(task.worker.closed.wait(5))
         self.s.control("pause", {})
-        self.monitor.simulation = 0
+        self.monitor.compute = 0
         self.advance(12)
         self.assertTrue(self.s.status()["simulation_active"])
         self.advance(31)

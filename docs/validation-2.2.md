@@ -1,6 +1,6 @@
 # GPU scheduling measurements · 2.2.0 性能与调度验证
 
-The main benefit for an interactive session is being able to load the model before selecting a paper. No consistent improvement in end-to-end batch throughput was established. Prewarming, simulation monitoring and adaptive unload are opt-in.
+The main benefit for an interactive session is being able to load the model before selecting a paper. No consistent improvement in end-to-end batch throughput was established. This report describes 2.2. For current GPU memory behavior see the [2.6.1 guide](../README.md#gpu-management-and-cli).
 
 ## Same-machine comparison / 同机对照
 
@@ -29,11 +29,11 @@ A separate run spent 31.64 seconds on a generated page. The first real two-page 
 
 最终源码另外复测了服务预热和 5 页小批次。预热 30.20 秒，随后首次双页请求 1.88 秒，5 页小批次 3.56 秒。这次结果单独记录，未计入三轮对照。
 
-预热会提前占用显存。启用仿真联动后，Windows 按进程名匹配 MATLAB 和 Maxwell 等程序并读取专用显存。目标占用达到 1024 MiB，或达到 256 MiB 且显存压力上升时，暂停分派。持续 2 秒后回收工作进程，未完成任务从快照重排。稳定 30 秒后才允许恢复，手动暂停始终保留。紧急显存保护独立生效。无法确认进程归属时，请主动让出并核对可用显存。
+预热会提前占用显存。此处记录的是 2.2 当时的进程名筛选策略，已由 [2.6.1 的显存监测](../README.zh-CN.md#任务中心与-gpu-策略)替代。目标占用达到 1024 MiB，或达到 256 MiB 且显存压力上升时，暂停分派。持续 2 秒后回收工作进程，未完成任务从快照重排。稳定 30 秒后才允许恢复，手动暂停始终保留。紧急显存保护独立生效。无法确认进程归属时，请主动让出并核对可用显存。
 
 ## Interpretation / 验证范围
 
 - A controlled 5 ms worker simulation measured completion detection lag of 102.55 ms versus 25.37 ms. This measures scheduling latency only. Twenty rounds of 45 scheduler and policy checks passed, including 10,240 concurrent submissions.
 - Six paired CPU trials reduced warm 22-page preflight from 19.86 ms to 11.24 ms using two independent processes. The process setup cost increased by about 126 ms. Single-thread preflight was about 0.16% of baseline batch time, so the service retains one PDFium thread. A 65-page input covered five native 16-page windows without omissions or duplication.
-- The A/B code was held fixed during measurement. Final release checks separately covered UI controls, error paths and queue timing. The simulation scenarios used synthetic process and memory readings. No actual Maxwell or MATLAB job was started. Multiple GPU attribution, 65-page GPU inference and production-library performance were not tested.
-- 显存为轮询采样，短峰值可能未捕获。仿真压力为模拟，未实测多卡归属。CPU 预检和长文分窗只测页面读取。保留现有文档成本调度、16 页窗口与跨目录内容复用，不增加额外常驻 PDFium 进程。
+- The A/B code was held fixed during measurement. Final release checks separately covered UI controls, error paths and queue timing. The workload tests used synthetic process and memory readings. Multiple GPU attribution, 65-page GPU inference and production-library performance were not tested.
+- 显存为轮询采样，短峰值可能未捕获。显存压力为模拟，未实测多卡归属。CPU 预检和长文分窗只测页面读取。保留现有文档成本调度、16 页窗口与跨目录内容复用，不增加额外常驻 PDFium 进程。

@@ -112,6 +112,22 @@ async function qaComponents(get, w, check, waitFor) {
       'P16', '从轻量版增装本地版保留输出并预检显卡');
     check(componentPlan({ ...options, action: 'install', plan: 'cloud' }, current).blocked,
       'P17', '不允许以轻量版覆盖托管本地版');
+    if (COMPONENT_VERSION === '2.6.1') {
+      const retired = { ...current, serviceVersion:'3.0.0', active:{ ...current.active, serviceVersion:'3.0.0' } };
+      const preview = componentPlan(options, retired);
+      check(!preview.blocked && !preview.reuseOnly && preview.text.includes('已撤回') && preview.text.includes('2.6.1')
+        && preview.text.includes('可撤销'), 'P18', '明确预览已撤回托管服务的更新及撤销说明');
+      check(componentPlan({ ...options, action:'repair' }, retired).blocked &&
+        componentPlan({ ...options, action:'install' }, { ...retired, upgrade:true }).blocked,
+        'P19', '修复和增装均不能降级服务');
+      check(['3.0.1','2.6.2'].every(serviceVersion => componentPlan(options,
+        { ...retired, serviceVersion, active:{ ...retired.active, serviceVersion } }).blocked),
+        'P20', '不放行其他较高版本');
+      check(componentPlan(options, { ...retired, active:{} }).blocked &&
+        componentPlan(options, { ...retired, health:{api_version:1,idle:false} }).blocked &&
+        componentPlan(options, { ...retired, health:{api_version:1,idle:true,clients:1} }).blocked,
+        'P21', '托管更新仍然拒绝外部服务、忙碌服务和活动客户端');
+    }
   }
   finally {
     ({ request, nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
@@ -225,12 +241,18 @@ async function qaDiagnostics(get, check, waitFor) {
     check(copied.includes('Task Center') && !copied.includes('Task Center ≥') && copied.includes('Page parsing ≥')
       && !copied.includes(secret) && get('upgrade').textContent.includes('Managed install'),
       'DX04', '提示旧托管服务需更新才能局部识别');
-    check(copied.includes('GPU prewarm and simulation link ≥ 2.2.0'), 'DX09', '旧版本列明 GPU 联动版本门槛');
+    check(copied.includes('GPU prewarm and adaptive idle ≥ 2.2.0'), 'DX09', '旧版本列明 GPU 预热与保温版本门槛');
     Object.assign(info.scheduler, { server_version:'2.2.0', prewarm:'idle', simulation_link:false, adaptive_idle:false });
     await refresh();
     get('copy-diagnostics').click();
-    check(copied.includes('GPU prewarm and simulation link') && !copied.includes('≥') && !get('upgrade').textContent,
-      'DX10', '当前本地服务正确识别 GPU 联动能力');
+    check(copied.includes('GPU prewarm and adaptive idle') && copied.includes('2.6.1') && get('upgrade').textContent,
+      'DX10', '支持预热的旧服务仍须更新才能按其他计算进程占用让出显存');
+    info.scheduler.server_version = '3.0.0';
+    check(serviceSummary(info).upgrade, 'DX11', '不能仅凭更高版本号推断支持其他计算进程监测');
+    Object.assign(info.scheduler, { server_version:'2.6.1', external_compute:true });
+    const current = serviceSummary(info);
+    check(current.diagnostics.includes('Yield VRAM to other local models') && !current.upgrade,
+      'DX12', '只在服务明确声明能力时报告可用');
     info.scheduler.server_version = '1.15.0';
     Object.assign(info, { engine:'cloud', edition:'cloud', caj:true });
     await refresh();
@@ -364,6 +386,13 @@ async function qaSettings(window, check) {
       'S14', '切换回跟随 Zotero，立即恢复界面语言');
   }
   finally {
-    w.close();
+    // Let Gecko unload the preference window and finish its native cleanup before quitting.
+    let unloaded = w.closed;
+    if (!unloaded) {
+      w.addEventListener('unload', () => { unloaded = true; }, { once:true });
+      w.close();
+    }
+    await waitFor(() => unloaded && !prefs(), 'preference window unload');
+    await Zotero.Promise.delay(500);
   }
 }

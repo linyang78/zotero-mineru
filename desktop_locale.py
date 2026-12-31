@@ -37,17 +37,30 @@ def system_language():
     return "en"
 
 
+# Normalize messages from older services without claiming they monitor all compute processes.
+LEGACY = {
+    "检测到仿真显存占用，暂停调度": "旧版联动已暂停调度",
+    "等待仿真显存稳定": "旧版联动正在等待显存稳定",
+    "仿真让出": "旧版联动正在让出显存",
+    "仿真优先时不保留预热模型。": "显存优先时不保留预热模型。",
+    "仿真联动期间暂不支持校准。": "让出显存期间暂不支持校准。",
+    "仿真优先，检测到外部显存需求增长": "显存优先，检测到外部显存需求增长",
+}
+
 # Stable replies from the command-line client and the Windows service.
 EN = {
     "等待预热": "Waiting to prewarm",
     "正在预热": "Prewarming",
-    "检测到仿真显存占用，暂停调度": "Yielding to a simulation GPU workload",
-    "等待仿真显存稳定": "Waiting for GPU memory to stabilize",
+    "检测到其他计算任务占用显存，暂停调度": "Other compute workloads are using VRAM. Scheduling paused.",
+    "等待其他计算任务的显存占用稳定": "Waiting for VRAM use by other compute workloads to stabilize",
+    "显存优先，检测到外部显存需求增长": "VRAM first. External VRAM demand is increasing.",
+    "旧版联动已暂停调度": "Legacy monitoring paused scheduling",
+    "旧版联动正在等待显存稳定": "Legacy monitoring is waiting for VRAM usage to stabilize",
+    "旧版联动正在让出显存": "Legacy monitoring is yielding VRAM",
     "请在本地队列空闲且未暂停时预热。": "Wait until the local queue is idle and not paused.",
-    "仿真优先时不保留预热模型。": "Simulation first mode does not retain a prewarmed model.",
-    "仿真联动期间暂不支持校准。": "Disable simulation monitoring before calibration.",
+    "显存优先时不保留预热模型。": "VRAM first does not keep a warm model.",
+    "让出显存期间暂不支持校准。": "Calibration is unavailable while yielding VRAM.",
     "预热需要本地 GPU 服务 2.2.0 或以上版本。": "Prewarming requires local GPU service 2.2.0 or later.",
-    "仿真让出": "Yielding to simulation",
     "此任务的记录损坏，已阻止重复提交。请先核对任务记录。": "This job record is damaged. Check the job history before submitting again.",
     "正在校准": "Calibrating",
     "正在校准 GPU": "Calibrating the GPU",
@@ -175,9 +188,8 @@ class Language:
         return zh if self.code == "zh" else en
 
     def message(self, raw):
-        if self.code == "zh":
-            return raw
-        return " · ".join(self._part(s) for s in raw.split(" · "))
+        parts = (LEGACY.get(s, s) for s in raw.split(" · "))
+        return " · ".join(parts if self.code == "zh" else map(self._part, parts))
 
     @staticmethod
     def _part(part):

@@ -66,7 +66,7 @@ function showTaskCenter(window) {
             <option value="balanced" data-en="Balanced">智能均衡</option>
             <option value="fast" data-en="Fast">极速识别</option>
             <option value="low" data-en="Low usage">低占用</option>
-            <option value="simulation" data-en="Simulation first">仿真优先</option>
+            <option value="simulation" data-en="VRAM first">显存优先</option>
           </select>
           <button id="mt-pause" data-en="Pause local queue">暂停本地队列</button>
           <button id="mt-resume" data-en="Resume">继续</button>
@@ -78,13 +78,14 @@ function showTaskCenter(window) {
           <div class="mt-row">
             <button id="mt-prewarm" data-en="Warm up GPU…">预热 GPU…</button>
             <label><input id="mt-adaptive" type="checkbox"/><span data-en="Adaptive idle timeout">自适应保温</span></label>
-            <label><input id="mt-simulation" type="checkbox"/><span data-en="Simulation link">仿真联动</span></label>
+            <label id="mt-yield" hidden="hidden"><input id="mt-simulation" type="checkbox" disabled="disabled"/><span data-en="Yield VRAM to other local models">为其他本地模型让出显存</span></label>
+            <button id="mt-legacy-off" hidden="hidden" data-en="Turn off legacy monitoring">关闭旧版联动</button>
           </div>
           <p id="mt-readiness"></p>
           <details>
-            <summary data-en="How warm-up and simulation controls work">预热、保温与仿真联动说明</summary>
-            <p data-en="Warm up with an empty, unpaused local queue. Simulation first does not keep models warm. Adaptive timeout can shorten the configured idle limit.">仅在本地队列空闲且未暂停时预热。“仿真优先”策略不保留预热模型。自适应保温可缩短已设置的空闲时限。</p>
-            <p data-en="Simulation link checks Maxwell and MATLAB memory use, holds new jobs under pressure and yields the GPU if demand persists. It respects manual pauses and never stops other applications.">仿真联动会监测 Maxwell 和 MATLAB 的显存占用，出现压力时先停止分派新任务，持续占用时让出 GPU。它保留手动暂停状态，不会停止其他程序。</p>
+            <summary data-en="Warm-up, idle timeout and VRAM usage">预热、保温与显存说明</summary>
+            <p data-en="Warm up with an empty, unpaused local queue. VRAM first runs one job at a time, increases the reserve and unloads idle models immediately. Adaptive timeout can shorten the configured idle limit.">仅在本地队列空闲且未暂停时预热。“显存优先”采用单并发，增加显存预留，并立即卸载空闲模型。自适应保温可缩短已设置的空闲时限。</p>
+            <p id="mt-yield-help" data-en="Yielding uses total VRAM occupied by GPU compute processes outside MinerU. This can include non-model workloads. Sustained demand releases MinerU workers. Manual pauses remain in effect. Other processes are never stopped.">让出显存依据 MinerU 以外的 GPU 计算进程显存占用总量，可能包含非模型任务。压力持续时会释放 MinerU 工作进程，保留手动暂停状态，不会停止其他进程。</p>
           </details>
         </div>
         <p id="mt-calibration"></p>
@@ -222,18 +223,27 @@ function showTaskCenter(window) {
     const localActive = jobs.some(job => job.provider !== 'cloud' && ['queued','running'].includes(job.status));
     get('prewarm').disabled = localActive || health.queue?.preparing > 0 || s.paused || s.simulation_active || s.strategy === 'simulation'
       || s.calibration === 'running' || ['queued','running','ready'].includes(s.prewarm) || s.mode === '释放中';
-    get('simulation').disabled = get('adaptive').disabled = s.calibration === 'running';
-    get('simulation').checked = s.simulation_link;
+    const external = s.external_compute === true;
+    get('yield').hidden = get('yield-help').hidden = !external;
+    get('legacy-off').hidden = external || !s.simulation_link;
+    get('legacy-off').disabled = get('adaptive').disabled = s.calibration === 'running';
+    get('simulation').disabled = !external || s.calibration === 'running';
+    get('simulation').checked = external && s.simulation_link;
     get('adaptive').checked = s.adaptive_idle;
     const details = [tr('手动预热 · ', 'Manual warm-up · ') + (warm[s.prewarm] || '—')];
     for (const worker of s.workers || []) details.push(tr('实例 ', 'Worker ') + worker.slot + ' · ' + serviceText(worker.state));
     if (Number.isFinite(s.effective_idle_seconds)) {
       details.push(tr('当前卸载时限 ', 'Effective timeout ') + duration(s.effective_idle_seconds));
     }
-    if (s.simulation_link) {
-      details.push(s.simulation_active ? tr('仿真优先，暂停新任务', 'Yielding to simulation') : tr('监测仿真负载', 'Monitoring simulations'));
-      details.push(Number.isFinite(s.memory?.simulation_mib) ? tr('仿真占用 ', 'Simulation VRAM ') + s.memory.simulation_mib + ' MiB'
-        : tr('无法确认仿真显存占用', 'Simulation VRAM unavailable'));
+    if (!external) {
+      details.push(tr('监测其他 GPU 计算进程需要更新本机服务（2.6.1）。',
+        'Update the local service for external GPU compute monitoring (2.6.1).'));
+    }
+    else if (s.simulation_link) {
+      if (s.simulation_active) details.push(tr('正在让出显存', 'Yielding VRAM'));
+      const usage = s.memory?.compute_mib;
+      details.push(Number.isFinite(usage) && usage >= 0 ? tr('其他 GPU 计算进程 ', 'Other GPU compute processes ') + usage + ' MiB'
+        : tr('其他 GPU 计算进程显存读数不可用', 'Other GPU compute processes · VRAM unavailable'));
     }
     get('readiness').textContent = details.join(' · ');
   }
@@ -285,6 +295,9 @@ function showTaskCenter(window) {
     window.clearTimeout(timer);
     dialog.setAttribute('aria-busy', 'true');
     try {
+      if (body?.simulation_link === true && (await taskRequest('/health')).scheduler?.external_compute !== true) {
+        throw new ServiceError(tr('服务能力已变化，请更新本机服务。', 'Service capabilities changed. Update the local service.'));
+      }
       if (route) await taskRequest(route, body);
       const { jobs } = await taskRequest('/jobs');
       const health = await taskRequest('/health');
@@ -361,6 +374,9 @@ function showTaskCenter(window) {
     };
   }
   get('strategy').onchange = () => refresh('/control', { action:'configure', strategy:get('strategy').value });
+  get('legacy-off').onclick = () => {
+    if (!get('tuning').hidden && !get('legacy-off').hidden) refresh('/control', { action:'configure', simulation_link:false });
+  };
   get('prewarm').onclick = () => {
     if (updating || get('tuning').hidden || !window.confirm(tr(
       '在本机用合成页预热模型？预热会占用显存。点击“释放 GPU 并暂停”可中止。',
@@ -370,7 +386,7 @@ function showTaskCenter(window) {
   for (const [id, key] of [['simulation','simulation_link'],['adaptive','adaptive_idle']]) {
     const input = get(id);
     input.onchange = () => {
-      if (updating || get('tuning').hidden) { input.checked = !input.checked; return; }
+      if (updating || input.disabled || get('tuning').hidden) { input.checked = !input.checked; return; }
       refresh('/control', { action:'configure', [key]:input.checked });
     };
   }

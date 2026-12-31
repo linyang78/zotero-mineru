@@ -76,6 +76,7 @@ class Slot:
     warming: tempfile.TemporaryDirectory | None = None
 
 
+# Keep the original configuration and wire keys for existing clients and rollback.
 DEFAULTS = dict(idle_seconds=300, secondary_idle_seconds=30, reserve_mib=5120, max_workers=2,
                 service_idle_seconds=0, strategy="balanced", simulation_link=False, adaptive_idle=False)
 
@@ -159,7 +160,7 @@ class Scheduler:
                         or any(s.active or s.closing or s.warming for s in self.slots)):
                     raise ValueError("请在本地队列空闲且未暂停时预热。")
                 if self.settings["strategy"] == "simulation":
-                    raise ValueError("仿真优先时不保留预热模型。")
+                    raise ValueError("显存优先时不保留预热模型。")
                 if self.slots and self.slots[0].warm:
                     self.slots[0].last_used = time.monotonic()
                     self.prewarm = "ready"
@@ -167,7 +168,7 @@ class Scheduler:
                     self.prewarm = "queued"
             elif action == "calibrate":
                 if self.policy.simulation_active:
-                    raise ValueError("仿真联动期间暂不支持校准。")
+                    raise ValueError("让出显存期间暂不支持校准。")
                 if (not self.config_path or self.jobs.stopping or self.slots or self.pending or self.jobs.preparing
                         or self.prewarm == "queued"
                         or any(s["status"] in ("queued", "running") for s in self.jobs.jobs.values())):
@@ -270,8 +271,9 @@ class Scheduler:
         if self.calibration == "running":
             mode = "正在校准"
         memory = dict(self.memory, peak_worker_mib=self.peak_worker_mib, min_free_mib=self.min_free_mib)
-        return dict(server_version="2.6.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
-                    prewarm=self.prewarm, simulation_active=not self.cloud_only and self.policy.simulation_active,
+        return dict(server_version="2.6.1", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
+                    external_compute=not self.cloud_only, prewarm=self.prewarm,
+                    simulation_active=not self.cloud_only and self.policy.simulation_active,
                     effective_idle_seconds=self._idle_limit(),
                     paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
@@ -478,14 +480,24 @@ class Scheduler:
         except (OSError, EOFError) as exc:
             self._retire(slot, failure=str(exc) or "提交到 GPU 失败", force=True)
 
+    def _other_vram(self, pids=()):
+        if not self.settings["simulation_link"]:
+            return None
+        value = self.monitor.external_compute_mib(pids)
+        total, free = self.memory.get("total_mib"), self.memory.get("free_mib")
+        # Windows process counters can report allocations larger than the physical card.
+        if value is not None and total and free is not None and 0 <= value <= total - free:
+            return value
+        return None
+
     def _step(self):
         if self.calibration == "running":
             self.reason = "正在校准 GPU"
             self.memory = self.monitor.sample()
             self.memory["worker_mib"] = None  # Calibration has a separate pool of workers.
             if self.settings["simulation_link"]:
-                self.memory["simulation_mib"] = self.monitor.simulation_mib()
-                if (self.memory["simulation_mib"] or 0) >= 1024:
+                self.memory["compute_mib"] = self._other_vram()
+                if (self.memory["compute_mib"] or 0) >= 1024:
                     self.cancel_calibration.set()
             return
         self._collect()
@@ -498,9 +510,10 @@ class Scheduler:
         active = [doc for s in self.slots for doc in s.active.values()]
         ready = [doc for doc in self.order() if doc.pages]
         if now >= self.next_sample:
-            self.memory = self.monitor.sample([s.worker.pid for s in self.slots])
+            pids = [slot.worker.pid for slot in self.slots]
+            self.memory = self.monitor.sample(pids)
             link = self.settings["simulation_link"]
-            self.memory["simulation_mib"] = self.monitor.simulation_mib() if link else None
+            self.memory["compute_mib"] = self._other_vram(pids)
             free, own = self.memory["free_mib"], self.memory["worker_mib"]
             if free is not None:
                 self.min_free_mib = free if self.min_free_mib is None else min(free, self.min_free_mib)

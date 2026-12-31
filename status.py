@@ -73,7 +73,7 @@ def describe(data):
                          f'{memory["worker_mib"] if memory["worker_mib"] is not None else "未知"} MiB')
         if "prewarm" in scheduler:
             lines.append(f'预热 {scheduler["prewarm"]}  ·  生效保温 {scheduler["effective_idle_seconds"]} 秒'
-                         + ('  ·  正在为仿真让出资源' if scheduler["simulation_active"] else ''))
+                         + ('  ·  正在让出显存' if scheduler["simulation_active"] else ''))
     return lines + [
         f'{state}  ·  准备中 {q["preparing"]}  ·  排队 {q["queued"]}  ·  运行 {q["running"]}',
         f'启动于 {data["started_at"]}  ·  服务代码 {data["build"]}（{version}）',

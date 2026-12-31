@@ -1,5 +1,4 @@
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from gpu_policy import Monitor, Policy
@@ -30,20 +29,20 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(decision.limit, 1)
             self.assertFalse(decision.shared)
 
-    def test_simulation_pressure_and_stable_recovery(self):
-        def sim(now, amount, **kwargs):
-            return self.decide(now, dict(memory(), simulation_mib=amount), simulation_link=True, **kwargs)
-        self.assertEqual(sim(0, 0).limit, 1)
+    def test_model_pressure_and_stable_recovery(self):
+        def pressure(now, amount, **kwargs):
+            return self.decide(now, dict(memory(), compute_mib=amount), simulation_link=True, **kwargs)
+        self.assertEqual(pressure(0, 0).limit, 1)
         self.assertFalse(self.policy.simulation_active)
-        self.assertFalse(sim(1, 1300).emergency)
+        self.assertFalse(pressure(1, 1300).emergency)
         self.assertTrue(self.policy.simulation_active)
-        self.assertFalse(sim(2, 0).emergency)
+        self.assertFalse(pressure(2, 0).emergency)
         self.assertTrue(self.policy.simulation_active)
-        self.assertFalse(sim(4, 2200).emergency)
-        self.assertTrue(sim(6, 2300).emergency)
-        self.assertEqual(sim(9, 2300, workers=0).limit, 0)
-        self.assertEqual(sim(38, 0, workers=0).limit, 0)
-        self.assertEqual(sim(40, 0, workers=0).limit, 1)
+        self.assertFalse(pressure(4, 2200).emergency)
+        self.assertTrue(pressure(6, 2300).emergency)
+        self.assertEqual(pressure(9, 2300, workers=0).limit, 0)
+        self.assertEqual(pressure(38, 0, workers=0).limit, 0)
+        self.assertEqual(pressure(40, 0, workers=0).limit, 1)
         self.assertFalse(self.policy.simulation_active)
 
     def test_faster_polling_does_not_duplicate_telemetry(self):
@@ -53,21 +52,39 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(self.decide(5, memory(17400)).shared)
         self.assertEqual(self.decide(5.1, memory(17400)).limit, 1)
 
-    def test_only_matching_gpu_memory_is_counted(self):
-        import psutil
-
-        processes = [SimpleNamespace(pid=i, info={"name":name}) for i, name in enumerate(
-            ("MATLAB.exe", "ANSYSEDT.EXE", "unrelated.exe", "maxwell3d.exe", None))]
+    def test_excludes_own_workers_graphics_and_child_processes(self):
         monitor = Monitor.__new__(Monitor)
-        with patch("psutil.process_iter", return_value=processes), patch.object(
-                monitor, "_dedicated", return_value=1536) as measure:
-            self.assertEqual(monitor.simulation_mib(), 1536)
-            measure.assert_called_once_with({0, 1, 3}, partial=True)
-        with patch("psutil.process_iter", side_effect=psutil.AccessDenied):
-            self.assertIsNone(monitor.simulation_mib())
+        monitor._nv = object()
+        monitor._gpu = object()
+        # WDDM reports graphics contexts in the compute list with missing memory.
+        contexts = {1: None, 2: None, 3: None, 4: None}
+        with patch.object(monitor, "_processes", side_effect=[contexts, {1: None}]), \
+                patch.object(monitor, "_owned_pids", return_value={2}), \
+                patch.object(monitor, "_adapter", return_value=(1, 1)), \
+                patch.object(monitor, "_dedicated", return_value=1536) as measure:
+            self.assertEqual(monitor.external_compute_mib([3]), 1536)
+            measure.assert_called_once_with({4}, adapter=(1, 1))
+
+    def test_compute_memory_skips_unrelated_processes_and_fails_closed(self):
+        monitor = Monitor.__new__(Monitor)
+        monitor._nv = object()
+        monitor._gpu = object()
+        with patch.object(monitor, "_owned_pids", return_value={2}), \
+                patch.object(monitor, "_processes", side_effect=[
+                    {2: 999, 3: 1024, 4: 512}, {4: None}, {4: None}, {4: None}, {4: None}, {},
+                    OSError("unavailable")]), patch.object(monitor, "_adapter", return_value=None):
+            self.assertEqual(monitor.external_compute_mib(), 1024)
+            self.assertEqual(monitor.external_compute_mib(), 0)
+            self.assertIsNone(monitor.external_compute_mib())
+            self.assertIsNone(monitor.external_compute_mib())
+
+    def test_unknown_compute_memory_does_not_hold_queue_forever(self):
+        self.decide(0, dict(memory(), compute_mib=1200), simulation_link=True)
+        self.assertTrue(self.decide(5, memory(), simulation_link=True).hold)
+        self.assertFalse(self.decide(31, memory(), simulation_link=True).hold)
 
     def test_disable_link_preserves_emergency_limits(self):
-        self.decide(0, dict(memory(), simulation_mib=2048), simulation_link=True)
+        self.decide(0, dict(memory(), compute_mib=2048), simulation_link=True)
         self.assertTrue(self.policy.simulation_active)
         self.assertEqual(self.decide(1, memory(2048), simulation_link=False).limit, 0)
         self.assertFalse(self.policy.simulation_active)

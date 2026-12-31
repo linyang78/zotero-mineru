@@ -209,7 +209,7 @@ class SchedulerControlsTest(unittest.TestCase):
     def test_prewarm_needs_explicit_confirmation_and_supported_idle_service(self):
         self.assertTrue(self.panel.prewarm.instate(["disabled"]))
         state = self.data["scheduler"]
-        state.update(prewarm="idle", simulation_link=False, adaptive_idle=True, effective_idle_seconds=88)
+        state.update(prewarm="idle", simulation_link=False, external_compute=True, adaptive_idle=True, effective_idle_seconds=88)
         self.data["idle"] = True
         self.panel.update(self.data)
         self.assertIn("88", self.panel.activity["text"])
@@ -233,6 +233,63 @@ class SchedulerControlsTest(unittest.TestCase):
         self.wait_for_response()
         self.assertIs(self.control.call_args.kwargs["simulation_link"], True)
         self.assertIs(self.control.call_args.kwargs["adaptive_idle"], False)
+
+    def test_external_compute_policy_and_unknown_measurement(self):
+        state = self.data["scheduler"]
+        state.update(strategy="simulation", external_compute=True, simulation_link=True, simulation_active=True,
+                     reason="检测到其他计算任务占用显存，暂停调度")
+        state["memory"].update(compute_mib=2048)
+        self.panel.update(self.data)
+        self.assertIn("2048 MiB", self.panel.activity["text"])
+        self.assertIn("其他计算任务", self.panel.activity["text"])
+        self.panel.settings.invoke()
+        win, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        win.withdraw()
+        frame, = win.winfo_children()
+        self.assertEqual(next(w for w in frame.winfo_children() if isinstance(w, ttk.Combobox)).get(), "显存优先")
+        self.assertEqual(next(w for w in frame.winfo_children() if isinstance(w, ttk.Checkbutton))["text"],
+                         "为其他本地模型让出显存")
+        win.destroy()
+        self.panel.language.code = "en"
+        state["memory"]["compute_mib"] = None
+        state["reason"] = "等待其他计算任务的显存占用稳定"
+        self.panel.update(self.data)
+        self.assertIn("unavailable", self.panel.activity["text"])
+        self.assertIn("stabilize", self.panel.activity["text"])
+        self.panel.settings.invoke()
+        win, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        win.withdraw()
+        box, = win.winfo_children()
+        self.assertEqual(next(w for w in box.winfo_children() if isinstance(w, ttk.Combobox)).get(), "VRAM first")
+        self.assertEqual(next(w for w in box.winfo_children() if isinstance(w, ttk.Checkbutton))["text"],
+                         "Yield VRAM to other local models")
+        win.destroy()
+
+    def test_old_service_never_enables_old_monitoring(self):
+        state = self.data["scheduler"]
+        state.update(server_version="3.0.0", simulation_link=False, adaptive_idle=True)
+        state["memory"]["simulation_mib"] = 1234
+        self.panel.language.code = "en"
+        for old_enabled in (False, True):
+            state["simulation_link"] = old_enabled
+            self.panel.update(self.data)
+            self.assertNotIn("1234", self.panel.activity["text"])
+            self.panel.settings.invoke()
+            win, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+            win.withdraw()
+            frame, = win.winfo_children()
+            switches = [w for w in frame.winfo_children() if isinstance(w, ttk.Checkbutton)]
+            self.assertTrue(any("2.6.1" in w["text"] for w in frame.winfo_children() if isinstance(w, ttk.Label)))
+            self.assertFalse(any("Yield VRAM" in w["text"] for w in switches))
+            self.assertEqual(len(switches), 1 + old_enabled)
+            if old_enabled:
+                next(w for w in switches if "legacy" in w["text"]).invoke()
+            next(w for w in frame.winfo_children() if isinstance(w, ttk.Button) and w["text"] == "Apply").invoke()
+            self.wait_for_response()
+            if old_enabled:
+                self.assertIs(self.control.call_args.kwargs["simulation_link"], False)
+            else:
+                self.assertNotIn("simulation_link", self.control.call_args.kwargs)
 
     def test_idle_exit_and_heartbeat(self):
         self.data["api_version"] = 1

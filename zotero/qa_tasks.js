@@ -92,7 +92,7 @@ async function qaTasks(window, root, check) {
     check(s.calibration === 'cancelled' && get('calibration').textContent.includes('shared'), 'T09', '校准可取消，显示验证通过的并发模式');
     busy = false;
     check(get('tuning').hidden, 'T15', '旧服务隐藏新增 GPU 控制');
-    Object.assign(s, { server_version:'2.2.0', prewarm:'idle', strategy:'balanced', simulation_link:false,
+    Object.assign(s, { server_version:'2.6.1', prewarm:'idle', strategy:'balanced', external_compute:true, simulation_link:false,
       adaptive_idle:false, effective_idle_seconds:300, workers:[], simulation_active:false });
     Object.assign(s.memory, { peak_worker_mib:9600, min_free_mib:12055 });
     Object.assign(jobs[1], { cold:true, wait_seconds:1.25, estimate_seconds:3 });
@@ -126,11 +126,13 @@ async function qaTasks(window, root, check) {
     check(s.paused && get('prewarm').disabled && get('readiness').textContent.includes('已取消'),
       'T23', '释放 GPU 会取消预热并保留暂停');
     s.simulation_active = true;
-    s.memory.simulation_mib = 6200;
-    s.reason = '检测到仿真显存占用，暂停调度';
+    s.memory.compute_mib = 6200;
+    s.reason = '检测到其他计算任务占用显存，暂停调度';
     await click(get('refresh'));
-    check(get('readiness').textContent.includes('6200') && get('prewarm').disabled && s.paused,
-      'T24', '仿真压力期间仅显示汇总，保留手动暂停');
+    check(get('readiness').textContent.includes('6200') && get('prewarm').disabled && s.paused &&
+      get('simulation').parentNode.textContent.includes('为其他本地模型让出显存') &&
+      get('strategy').options[3].textContent === '显存优先',
+      'T24', '其他计算进程压力期间仅显示汇总，保留手动暂停');
     s.reason = '';
     s.simulation_active = false;
     s.effective_idle_seconds = 450;
@@ -166,11 +168,26 @@ async function qaTasks(window, root, check) {
     health.engine = 'lmdeploy';
     s.prewarm = 'ready';
     s.workers = [{ state:'空闲', slot:1 }];
-    s.reason = '等待仿真显存稳定';
+    s.reason = '等待其他计算任务的显存占用稳定';
+    s.memory.compute_mib = null;
     await click(get('refresh'));
     check(get('readiness').textContent.includes('Ready') && get('jobs').textContent.includes('0.50 s/page') &&
       get('stats').textContent.includes('stabilize') && !/[\u4e00-\u9fff]/.test(get('readiness').textContent),
       'T26', '英文显示模型就绪、等待原因和实测速度');
+    check(get('readiness').textContent.includes('unavailable') && get('strategy').options[3].textContent==='VRAM first'
+      && get('simulation').parentNode.textContent.includes('Yield VRAM to other local models'), 'T28',
+      '无法归属的计算显存不显示为零或其他应用占用');
+    s.server_version = '3.0.0';
+    delete s.external_compute;
+    s.memory.simulation_mib = 9999;
+    await click(get('refresh'));
+    check(get('simulation').disabled && !get('legacy-off').hidden && get('readiness').textContent.includes('2.6.1')
+      && !get('readiness').textContent.includes('9999'), 'T29', '旧服务不能误用新开关或旧进程读数');
+    await click(get('legacy-off'));
+    const afterDisable = posts.length;
+    await click(get('simulation'));
+    check(posts.length === afterDisable && posts.at(-1).simulation_link === false && get('legacy-off').hidden &&
+      get('simulation').disabled, 'T30', '只能显式关闭旧版联动，不能再次开启');
     s.server_version = '2.3.0';
     jobs[1].candidate = 'test.md';
     await click(get('refresh'));

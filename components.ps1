@@ -203,7 +203,8 @@ try {
         if ($newService) {
             $version = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
             if ($current.service) {
-                if ([version]$current.serviceVersion -gt [version]$version) { throw 'incompatible' }
+                $replaceWithdrawn = $Action -eq 'update' -and $current.serviceVersion -eq '3.0.0' -and $version -eq '2.6.1'
+                if ([version]$current.serviceVersion -gt [version]$version -and !$replaceWithdrawn) { throw 'incompatible' }
                 $deferCheck = $Action -eq 'repair' -or ![IO.File]::Exists("$($current.service)\.venv\Scripts\python.exe")
                 if (!$deferCheck) { Invoke-ServiceCheck $current 'check' }
             }

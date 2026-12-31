@@ -82,9 +82,12 @@ function serviceSummary(info, offline = false) {
     const label = tr('公式框选', 'Equation regions');
     if (supported('2.1.0') && info.api_version === 1) available.push(label);
     else missing.push(label + ' ≥ 2.1.0');
-    const gpu = tr('GPU 预热与仿真联动', 'GPU prewarm and simulation link');
+    const gpu = tr('GPU 预热与自适应保温', 'GPU prewarm and adaptive idle');
     if (supportsGPUControls(scheduler) && info.api_version === 1) available.push(gpu);
     else missing.push(gpu + ' ≥ 2.2.0');
+    const yieldVRAM = tr('为其他本地模型让出显存', 'Yield VRAM to other local models');
+    if (supportsGPUControls(scheduler) && info.api_version === 1 && scheduler.external_compute === true) available.push(yieldVRAM);
+    else missing.push(yieldVRAM + tr('（需 2.6.1 的外部计算监测能力）', ' (requires external compute monitoring in 2.6.1)'));
   }
   const capabilities = tr('服务支持 · ', 'Service supports · ') + (available.join(' · ') || '—') +
     (missing.length ? '\n' + tr('尚不可用，最低服务版本 · ', 'Unavailable, minimum service versions · ') + missing.join(' · ') : '');

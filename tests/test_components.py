@@ -237,7 +237,7 @@ class Components(unittest.TestCase):
         self.assertEqual(json.loads(active.read_bytes()), before)
         self.assertEqual(json.loads(previous.read_bytes()), record)
 
-    def test_broken_active_interpreter_never_bypasses_candidate_or_stop_checks(self):
+    def staged_installer(self):
         from zipfile import ZipFile
         from zotero.build import windows_bundle
 
@@ -245,12 +245,6 @@ class Components(unittest.TestCase):
         with ZipFile(io.BytesIO(windows_bundle())) as package:
             package.extractall(fixture)
         self.script = fixture / "components.ps1"
-        old = self.base / "s-12345678"
-        (old / ".venv/Scripts").mkdir(parents=True)
-        (old / ".venv/Scripts/python.exe").write_bytes(b"damaged")
-        active = self.base / "active.json"
-        initial = dict(service=str(old), serviceVersion="2.0.0", cli="", cliVersion="", edition="cloud", caj=False)
-        active.write_text(json.dumps(initial))
         # Trace the exact interpreter and authorization target without launching an installer or service.
         fixtures = r"""
 function Get-ComponentUV { return 'offline' }
@@ -268,6 +262,55 @@ function Invoke-ComponentProcess($exe, $arguments) {
 """
         script = self.script.read_text("ascii")
         self.script.write_text(script.replace("\ntry {\n", fixtures + "\ntry {\n"), encoding="ascii")
+        return fixture
+
+    def test_withdrawn_service_replacement_is_limited_to_explicit_update_and_reversible(self):
+        fixture = self.staged_installer()
+        manifest = fixture / "zotero/manifest.json"
+        old = self.base / "s-12345678"
+        (old / ".venv/Scripts").mkdir(parents=True)
+        (old / ".venv/Scripts/python.exe").write_text("healthy")
+        (old / ".local").mkdir()
+        (old / ".local/cloud-only").touch()
+        (self.base / "outputs").mkdir()
+        edit = self.base / "outputs/edited.md"
+        edit.write_text("manual edits")
+        active, previous = self.base / "active.json", self.base / "previous.json"
+        original = dict(service=str(old), serviceVersion="3.0.0", cli="", cliVersion="", edition="cloud", caj=False)
+        for prior, target, action in (("3.0.0", "2.6.1", "repair"), ("3.0.0", "2.6.0", "update"),
+                                      ("3.0.0", "2.6.2", "update"), ("3.0.1", "2.6.1", "update"),
+                                      ("2.6.2", "2.6.1", "update")):
+            with self.subTest(prior=prior, target=target, action=action):
+                manifest.write_text(json.dumps(dict(version=target)))
+                active.write_text(json.dumps(dict(original, serviceVersion=prior)))
+                self.assertEqual(self.install(action, plan="cloud")["message"], "incompatible")
+                self.assertFalse(previous.exists())
+        active.write_text(json.dumps(original))
+        manifest.write_text(json.dumps(dict(version="2.6.1")))
+        for block in ("busy", "external"):
+            self.env["FIXTURE_BLOCK"] = block
+            self.assertEqual(self.install("update", plan="cloud")["message"], block)
+            self.assertEqual(json.loads(active.read_bytes()), original)
+            self.assertFalse(previous.exists())
+        del self.env["FIXTURE_BLOCK"]
+        self.install("update", plan="cloud", success=True)
+        updated = json.loads(active.read_bytes())
+        self.assertEqual(updated["serviceVersion"], "2.6.1")
+        self.assertNotEqual(updated["service"], str(old))
+        self.assertEqual(json.loads(previous.read_bytes()), original)
+        self.install("rollback", plan="cloud", success=True)
+        self.assertEqual(json.loads(active.read_bytes()), original)
+        self.assertEqual(json.loads(previous.read_bytes()), updated)
+        self.assertEqual(edit.read_text(), "manual edits")
+
+    def test_broken_active_interpreter_never_bypasses_candidate_or_stop_checks(self):
+        self.staged_installer()
+        old = self.base / "s-12345678"
+        (old / ".venv/Scripts").mkdir(parents=True)
+        (old / ".venv/Scripts/python.exe").write_bytes(b"damaged")
+        active = self.base / "active.json"
+        initial = dict(service=str(old), serviceVersion="2.0.0", cli="", cliVersion="", edition="cloud", caj=False)
+        active.write_text(json.dumps(initial))
         trace = self.state.with_suffix(".json.trace")
         self.env["FIXTURE_BLOCK"] = "busy"
         self.assertEqual(self.install("repair", plan="cloud")["message"], "busy")
