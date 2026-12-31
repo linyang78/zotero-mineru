@@ -83,6 +83,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
           </button>
         </nav>
         <div id="mw-actions" class="mw-tools">
+          <button id="mw-history" data-en="History">版本历史</button>
           <button id="mw-review" data-en="Review">质量复核</button>
           <button id="mw-export" data-en="Export…">导出…</button>
           <button id="mw-close" class="mw-icon" aria-label="关闭" data-en-label="Close" aria-keyshortcuts="Escape">
@@ -165,7 +166,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
   function controls() {
     dialog.setAttribute('aria-busy', String(working));
     const locked = working || !doc || editing;
-    page.disabled = get('review').disabled = get('export').disabled = locked;
+    page.disabled = get('history').disabled = get('review').disabled = get('export').disabled = locked;
     get('prev').disabled = locked || number <= 1;
     get('next').disabled = locked || number >= total();
     get('open').disabled = working || !pdf() || !!doc?.problem;
@@ -486,6 +487,10 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     await exportMarkdown(doc.md, folder);
     message(tr('已导出 Markdown 和配图。', 'Exported Markdown and images.'));
   }, true);
+  get('history').onclick = () => {
+    dialog.close();
+    showHistory(window, items);
+  };
   get('review').onclick = () => {
     dialog.close();
     showReview(window, items, mapped() ? number-1 : undefined);

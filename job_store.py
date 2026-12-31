@@ -15,7 +15,8 @@ def _valid_state(key, state):
             or state.get("status") not in ("queued", "running", "done", "error")
             or not isinstance(state.get("path"), str) or "\0" in state["path"]):
         return False
-    for field in ("force", "cancel_requested", "cancelled", "pinned", "review_required", "poll_only", "cached", "cold"):
+    for field in ("force", "cancel_requested", "cancelled", "pinned", "review_required", "poll_only", "cached", "cold",
+                  "candidate_only"):
         if type(state.get(field, False)) is not bool:
             return False
     for field in ("updated_at", "pages", "seconds", "estimate_seconds", "wait_seconds"):

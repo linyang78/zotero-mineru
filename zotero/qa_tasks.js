@@ -171,6 +171,13 @@ async function qaTasks(window, root, check) {
     check(get('readiness').textContent.includes('Ready') && get('jobs').textContent.includes('0.50 s/page') &&
       get('stats').textContent.includes('stabilize') && !/[\u4e00-\u9fff]/.test(get('readiness').textContent),
       'T26', '英文显示模型就绪、等待原因和实测速度');
+    s.server_version = '2.3.0';
+    jobs[1].candidate = 'test.md';
+    await click(get('refresh'));
+    agree = true;
+    await click(button('b','reprocess'));
+    check(posts.at(-1).candidate_only === true && !!button('b','compare') &&
+      prompt.includes('candidate only'), 'T27', '新版服务单独暂存候选，确认前不覆盖正文');
   }
   finally {
     ({ taskRequest, run, busy } = saved);

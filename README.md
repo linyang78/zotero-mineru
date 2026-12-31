@@ -6,6 +6,16 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## Version history and backups in 2.3
+
+Select a parsed item and open **Tools → MinerU Version History** or use **History** in the workspace. Choose any two saved versions. Check the highlighted text, image changes and page map before choosing **Restore Right Version**. Restoration keeps the current version in history and adds a new entry. Files with missing images or a changed original are blocked from restoration.
+
+New parses keep the initial Markdown. Older attachments start from the existing file and any matching undo record. Reopening history captures external edits. Records follow the Markdown attachment key when it moves. Keep the private `zotero-mineru-history` directory in the Zotero profile. History includes text and referenced local figures. Consider it sensitive.
+
+For multiple items, use **Backup and Import**. Choose a private folder, scan and confirm the selected rows. Import verifies the source digest and original attachment key, merges records and leaves current Markdown unchanged. To replace the current text, restore a version separately. Use trusted backups only. Checksums detect damage and do not prove authorship. Cleanup is limited to verified incomplete backups.
+
+With service 2.3.0 or later, Task Center reprocessing creates a separate candidate. Select the matching paper and use **Compare candidate** to review it with current text and the original parse, when available. Discard to keep current edits. Older services still back up and replace their own result folder. Update the service before reprocessing edited papers.
+
 ## Formula review in 2.1
 
 Open the PDF and Markdown workspace and click the location button next to an equation. Choose **Review equation**. Compare the original page and LaTeX. Use the detected box or **Draw on PDF** and drag around one formula. **Reprocess box locally** requires the local GPU service 2.1.0 or later. The selected pixels stay on this computer. It does not submit a full page or start cloud parsing.
@@ -145,7 +155,7 @@ Review differences before saving. Correct a single page in the candidate field, 
 
 ## Task Center and recovery
 
-With the 1.12.0 service, open **Tools → MinerU Task Center**. Scan the selected items for missing Markdown. Review active tasks and the latest 200 results, prioritize or cancel work, retry failures and reprocess a document. The service backs up the previous output before replacing it. If a retry finishes without a Zotero link, run the original parse command again to attach the cached result.
+With service 1.12.0 or later, open **Tools → MinerU Task Center**. Scan the selected items for missing Markdown. Review active tasks and the latest 200 results, prioritize or cancel work, retry failures and reprocess a document. If a retry finishes without a Zotero link, run the original parse command again to attach the cached result.
 
 Keep the private `.outputs-jobs.sqlite3` database beside `outputs`. It stores source paths, hashes and job state. Unfinished Agentero uploads may need temporary snapshots in `outputs/.queued`. After an interruption the service checks source hashes before resuming local work. Cloud recovery only polls a recorded job. Check the provider if its status is unknown. Never delete the journal to force another upload.
 

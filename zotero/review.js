@@ -1,6 +1,6 @@
 let reviewDialog;
 
-function showReview(window, items = window.ZoteroPane.getSelectedItems(), index) {
+function showReview(window, items = window.ZoteroPane.getSelectedItems(), index, candidate) {
   if (reviewDialog?.open) return reviewDialog;
   const dialog = reviewDialog = window.MozXULElement.parseXULToFragment(`
     <dialog xmlns="http://www.w3.org/1999/xhtml" id="mineru-review" aria-labelledby="mr-title">
@@ -31,6 +31,7 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
         #mr-diff del, #mr-diff ins { display:block; text-decoration:none; padding:3px 6px; }
         #mr-diff del { background:color-mix(in srgb,#e55555 16%,transparent); }
         #mr-diff ins { background:color-mix(in srgb,#10ae65 16%,transparent); }
+        #mr-original { white-space:pre-wrap; max-height:18vh; overflow:auto; }
         #mr-status { flex:1; }
         #mineru-review [data-error="true"] { color:light-dark(#9a321b,#ffb2ac); }
         #mr-save { background:#145eac; color:white; border:1px solid #145eac; }
@@ -65,6 +66,10 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
         </select>
         <button id="mr-run" data-en="Reprocess and Preview…">重新识别并预览…</button>
       </div>
+      <details id="mr-initial" hidden="hidden">
+        <summary data-en="Current text differs from the initial parse. Show the full original.">当前内容与识别初稿不同，展开核对完整初稿</summary>
+        <pre id="mr-original"></pre>
+      </details>
       <div id="mr-panels">
         <label><span data-en="Current Markdown">当前 Markdown</span>
           <textarea id="mr-before" readonly="readonly" spellcheck="false"></textarea>
@@ -140,6 +145,9 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
   }
   function clearPreview() {
     preview = null;
+    get('initial').hidden = true;
+    get('initial').open = false;
+    get('original').textContent = '';
     after.value = get('summary').textContent = '';
     get('diff').replaceChildren();
     get('diff').hidden = get('candidate').hidden = true;
@@ -214,16 +222,21 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
     }
     finally { parsing = false; }
     if (!dialog.open || !menuID) return;
+    displayPreview(result);
+  });
+  function displayPreview(result) {
     preview = result;
+    get('initial').hidden = !result.conflict;
+    get('original').textContent = result.initial || '';
     before.value = result.before;
     after.value = result.after;
-    after.readOnly = to !== from || result.segments?.length > 1;
+    after.readOnly = result.end !== result.start || result.segments?.length > 1;
     get('label').textContent = after.readOnly ? tr('候选结果（逐页识别可编辑）', 'Candidate (reprocess one page to edit)')
       : tr('候选结果（可编辑）', 'Candidate (editable)');
     get('candidate').hidden = false;
     diff();
     message(tr('尚未保存。请核对原文、人工修改和图片。', 'Not saved. Check the source, edits and figures.'));
-  });
+  }
   after.oninput = diff;
   get('discard').onclick = () => {
     clearPreview();
@@ -231,7 +244,7 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
   };
   get('save').onclick = () => perform(async () => {
     if (!preview || !canWrite() || !after.value.trim()) return;
-    if (!window.confirm(tr('用已复核的结果替换第 ' + range() + ' 页？请先保留所需的人工修改。可撤销上次保存。',
+    if (!window.confirm((preview.conflict ? tr('当前稿与初稿不同，继续将替换选区内的修改。\n', 'This replaces edits in the selected range.\n') : '') + tr('用已复核的结果替换第 ' + range() + ' 页？请先保留所需的人工修改。可撤销上次保存。',
       'Replace pages ' + range() + ' with the reviewed result? Preserve any edits you need. The last save can be undone.'))) return;
     if (!after.readOnly) preview.after = after.value;
     await savePageChange(doc, preview);
@@ -259,6 +272,13 @@ function showReview(window, items = window.ZoteroPane.getSelectedItems(), index)
   window.document.documentElement.append(dialog);
   dialog.showModal();
   message(tr('正在检查 Markdown…', 'Checking Markdown…'));
-  perform(() => load(index), false);
+  perform(async () => {
+    await load(index);
+    if (!candidate || !dialog.open) return;
+    if (!canWrite() || !candidate.id.endsWith('-' + doc.sourceHash)) throw reviewConflict();
+    start.value = 1;
+    end.value = doc.pages.length;
+    displayPreview(await pageCandidate(doc, 1, doc.pages.length, {...candidate, markdown:candidate.candidate}));
+  }, false);
   return dialog;
 }

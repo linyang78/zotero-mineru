@@ -41,6 +41,9 @@ Zotero.uiReadyPromise.then(async () => {
       await qaPDFView(window, root, check);
       await qaMarkdownView(window, root, check);
       await qaWorkspace(window, root, check);
+      await qaHistory(window, root, check);
+      await qaHistoryBackup(window, root, check);
+      await qaHistoryDialog(window, root, check);
     }
   }
   catch (e) {

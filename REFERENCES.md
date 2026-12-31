@@ -12,6 +12,8 @@ Version 1.13.0 checks the active profile with `nlm login --check` and uses `note
 
 ## Processing and integrations · 文档处理与集成
 
+Version history uses Zotero's local file APIs and the built-in difference viewer support. No third-party backup service receives the files. 版本历史和差异对比在本机完成，不把备份发送至第三方。
+
 The Word copy command follows [Microsoft 365 MathML clipboard support](https://learn.microsoft.com/en-us/office/math/mathml#clipboard-support). It reuses the local KaTeX output. No Microsoft binaries, stylesheets or fonts are distributed. Word 复制使用本地生成的 MathML，未随包分发 Office 程序、转换样式表或字体。
 
 The 2.0.1 recovery and diagnostic changes use the existing Windows PowerShell, Python SQLite and Zotero APIs. No new runtime dependency or license is required. 2.0.1 的恢复与诊断改动沿用原有依赖及许可。

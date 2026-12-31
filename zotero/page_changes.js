@@ -69,7 +69,8 @@ async function reviewAssets(text, path) {
   const references = /!\[[^\]]*\]\(\s*<?([^)>]+)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
   const replacements = [];
   for (const match of text.matchAll(references)) {
-    const raw = (match[1] || match[2]).replace(/\s+["'].*$/, '').trim();
+    const target = match[1] || match[2];
+    const raw = target.replace(/\s+["'].*$/, '').trim();
     const relative = decodeURIComponent(raw).replace(/^\.\//, '');
     if (!/^images\/[^\\/:*?"<>|]+\.(?:webp|png|jpe?g|gif|bmp)$/i.test(relative)) {
       throw new Error(tr('局部结果包含无法安全复制的图片。', 'The page contains an unsupported image reference.'));
@@ -79,7 +80,7 @@ async function reviewAssets(text, path) {
     const digest = await syncFileHash(file);
     const name = 'page-' + digest + relative.slice(relative.lastIndexOf('.')).toLowerCase();
     assets.set(name, {file, name, digest});
-    const offset = match.index + match[0].lastIndexOf(raw);
+    const offset = match.index + match[0].lastIndexOf(target) + target.indexOf(raw);
     replacements.push({offset, raw, name});
   }
   for (const {offset, raw, name} of replacements.reverse()) {
@@ -110,6 +111,11 @@ async function parseSelection(doc, start, end, provider, progress, region) {
 
 async function reparsePages(doc, start, end, provider, progress) {
   const state = await parseSelection(doc, start, end, provider, progress);
+  return pageCandidate(doc, start, end, state);
+}
+
+async function pageCandidate(doc, start, end, state) {
+  storageLocal(state.markdown);
   const result = await inspectMarkdown(state.markdown);
   if (end > start && (!result.mapped || result.pages.length !== end-start+1)
       || start === end && (result.pages.length > 1 || state.pages > 1)) {
@@ -126,7 +132,12 @@ async function reparsePages(doc, start, end, provider, progress) {
   }
   await verifyReview(doc);
   const before = doc.text.slice(doc.pages[start-1].start, doc.pages[end-1].end);
-  return {start, end, before, after:segments.join(''), segments, files, hash:doc.hash};
+  const versions = await listVersions(doc);
+  const first = versions.find(v => v.operation === 'original' && v.sourceHash === doc.sourceHash);
+  const baseline = first ? await readVersion(doc,first) : null;
+  const meta = {operation:'reparse', provider:state.provider, model:state.model, tier:state.tier, pages:[start,end]};
+  return {start, end, before, after:segments.join(''), segments, files, hash:doc.hash, meta,
+    initial:baseline?.text, conflict:!!baseline && baseline.text !== doc.text};
 }
 
 function selectedFormula(doc, n, formula) {
@@ -178,7 +189,8 @@ async function saveFormulaChange(doc, n, formula, value, region = formula.bbox) 
   const at = formula.start + offset;
   const parts = doc.pages.map(p => doc.text.slice(p.start, p.end));
   parts[n-1] = doc.text.slice(page.start, at) + latex + doc.text.slice(at + formula.latex.length, page.end);
-  await commitReview(doc, parts, [], {formula, region, delta:latex.length - formula.latex.length});
+  await commitReview(doc, parts, [], {formula, region, delta:latex.length - formula.latex.length},
+    {operation:'formula', pages:[n,n]});
 }
 
 async function writeReview(path, text, map) {
@@ -191,7 +203,7 @@ async function writeReview(path, text, map) {
   await write(path, text);
 }
 
-async function commitReview(doc, texts, files = [], correction = null) {
+async function commitReview(doc, texts, files = [], correction = null, meta = {operation:'manual'}) {
   await verifyReview(doc);
   const text = texts.join('');
   if (!text.trim() || text === doc.text) throw new Error(tr('没有可保存的更改。', 'No changes to save.'));
@@ -211,6 +223,18 @@ async function commitReview(doc, texts, files = [], correction = null) {
     }
   }
   const map = doc.mapped ? JSON.stringify({version:1, hash:savedHash, starts, boxes}) : doc.map;
+  await saveReviewVersion(doc, {text, map, files}, meta);
+}
+
+async function restoreVersion(doc, entry) {
+  if (doc.problem) throw reviewConflict();
+  const snapshot = await prepareVersion(doc,entry);
+  await saveReviewVersion(doc, snapshot, {operation:'restore', provider:entry.provider, tier:entry.tier, model:entry.model});
+}
+
+async function saveReviewVersion(doc, {text, map, files}, meta) {
+  await recordVersion(doc, {operation:'external'});
+  const savedHash = historyHash(text);
   for (const {file, name, digest} of files) {
     const images = PathUtils.join(PathUtils.parent(doc.path), 'images');
     storageLocal(images);
@@ -227,20 +251,24 @@ async function commitReview(doc, texts, files = [], correction = null) {
   if ((await reviewUndo(doc))?.file === pending) await IOUtils.move(pending, backup);
   await IOUtils.writeJSON(pending, {path:doc.path, text:doc.text, sourceHash:doc.sourceHash,
     map:doc.map, savedHash}, {tmpPath:pending + '.tmp', flush:true});
-  await replaceReview(doc, text, map);
+  await replaceReview(doc, text, map, meta);
   // If promotion is interrupted, reopening can still find the matching pending record.
   await IOUtils.move(pending, backup).catch(() => {});
 }
 
-async function replaceReview(doc, text, map) {
+async function replaceReview(doc, text, map, meta) {
   await verifyReview(doc);
   try {
     await writeReview(doc.path, text, map);
     if (await IOUtils.readUTF8(doc.path) !== text) throw reviewConflict();
+    await recordVersion({...doc, text, map, hash:historyHash(text)}, meta);
   }
   catch (error) {
     const current = await IOUtils.readUTF8(doc.path);
-    if (current === text || current === doc.text) await writeReview(doc.path, doc.text, doc.map);
+    const actualMap = await reviewMapText(doc.path);
+    if ((current === text || current === doc.text) && (actualMap === map || actualMap === doc.map)) {
+      await writeReview(doc.path, doc.text, doc.map);
+    }
     throw error;
   }
 }
@@ -253,7 +281,7 @@ async function savePageChange(doc, preview) {
   const texts = doc.pages.map(page => doc.text.slice(page.start, page.end));
   if (start === end) texts[start-1] = after.trimEnd() + (end < texts.length ? '\n\n' : '\n');
   else texts.splice(start-1, segments.length, ...segments);
-  await commitReview(doc, texts, files);
+  await commitReview(doc, texts, files, null, preview.meta);
 }
 
 async function saveManualPage(doc, pageNumber, text) {
@@ -271,11 +299,12 @@ async function saveManualPage(doc, pageNumber, text) {
     next = next.replace(/(?:\r?\n)*$/, '') + lineBreak + lineBreak;
   }
   texts[pageNumber-1] = next;
-  await commitReview(doc, texts);
+  await commitReview(doc, texts, [], null, {operation:'manual', pages:[pageNumber,pageNumber]});
 }
 
 async function undoPageChange(doc) {
   const previous = await reviewUndo(doc);
   if (!doc.canUndo || !previous) throw reviewConflict();
-  await replaceReview(doc, previous.data.text, previous.data.map);
+  await recordVersion(doc,{operation:'external'});
+  await replaceReview(doc, previous.data.text, previous.data.map, {operation:'undo'});
 }

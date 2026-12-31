@@ -270,7 +270,7 @@ class Scheduler:
         if self.calibration == "running":
             mode = "正在校准"
         memory = dict(self.memory, peak_worker_mib=self.peak_worker_mib, min_free_mib=self.min_free_mib)
-        return dict(server_version="2.2.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
+        return dict(server_version="2.3.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
                     prewarm=self.prewarm, simulation_active=not self.cloud_only and self.policy.simulation_active,
                     effective_idle_seconds=self._idle_limit(),
                     paused=self.paused, reason=self.reason, workers=workers,
@@ -361,7 +361,7 @@ class Scheduler:
         cold = not slot.warm
         slot.warm = True
         try:
-            self.jobs.publish(doc.result, doc.dest)
+            self.jobs.publish(doc.result, doc.dest, doc.state)
         except OSError as exc:
             self._failed(doc, str(exc))
             return

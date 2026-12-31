@@ -21,7 +21,7 @@ async function qaPageChanges(window, root, check) {
   const source = await Zotero.Attachments.linkFromFile({file:pdf, parentItemID:parent.id});
   const md = await Zotero.Attachments.linkFromFile({file:path, parentItemID:parent.id, contentType:'text/markdown',
     title:'MinerU Markdown [' + source.key + '] proof.pdf'});
-  await registerStorage(source, md);
+  await registerStorage(source, md, {provider:'local',tier:'advanced',model:'test-model'});
   try {
     const requests = [];
     taskRequest = async (route, body) => {
@@ -29,6 +29,12 @@ async function qaPageChanges(window, root, check) {
       return {id:'page', status:'done', provider:body.provider, markdown, pages:1};
     };
     const doc = await reviewDocument([source]);
+    const initial = (await listVersions(doc))[0];
+    check(initial.operation === 'original' && initial.model === 'test-model' && initial.images === 1,
+      'MV01','首次识别登记来源模型和引用图片');
+    const titled = await reviewAssets('![](images/fig.png "images/fig.png")',markdown);
+    check(titled.text === '![](images/' + titled.files[0].name + ' "images/fig.png")',
+      'MV04','相同路径作为标题时只替换真实引用');
     const equation = doc.pages[1].formulas[0];
     const region = [.15,.2,.73,.38];
     check(await fail(reparseFormula(doc, 2, equation, [-1,0,1,1]))
@@ -64,6 +70,12 @@ async function qaPageChanges(window, root, check) {
       'M02','未确认的差异不影响现有正文和图片');
     await savePageChange(doc, preview);
     const updated = await reviewDocument([md]);
+    const tagged = await listVersions(updated);
+    check(tagged[0].operation === 'reparse' && tagged[0].pages.join() === '2,2' &&
+      tagged.some(e => e.operation === 'formula'), 'MV02','公式和局部重识别进入同一附件历史');
+    const second = await pageCandidate(updated,2,2,{markdown,provider:'local'});
+    check(second.conflict && second.initial === doc.text && second.before !== preview.before,
+      'MV03','识别初稿、当前稿与新候选可分别核对');
     check(updated.canUndo && updated.mapped && updated.text.startsWith(texts[0]) && updated.text.endsWith(texts[2])
       && updated.text.includes('x^3\\tag{2}') && updated.text.includes('images/page-')
       && await IOUtils.readUTF8(PathUtils.join(dir,'images','fig.png')) === 'original'

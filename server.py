@@ -62,6 +62,7 @@ class Retry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     confirm_cloud: bool = False
     poll_only: bool = False
+    candidate_only: bool = False
     path: str | None = None
 
 
@@ -257,6 +258,7 @@ def create_app(jobs, token, gpu, *, install_id=None):
     def retry(job_id: str, action: Literal["retry", "reprocess"], options: Retry):
         try:
             return jobs.retry(job_id, force=action == "reprocess", poll_only=options.poll_only,
+                              candidate_only=options.candidate_only,
                               approved_path=options.path if options.confirm_cloud else None)
         except KeyError as exc:
             raise HTTPException(404, "任务不存在。") from exc

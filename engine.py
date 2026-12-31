@@ -203,7 +203,7 @@ class Jobs:
             self.scheduler.promote(job_id)
             return self._snapshot(state)
 
-    def retry(self, job_id, *, force=False, approved_path=None, poll_only=False):
+    def retry(self, job_id, *, force=False, approved_path=None, poll_only=False, candidate_only=False):
         with self.lock:
             state = self.jobs[job_id]
             if state.get("review_required"):
@@ -216,6 +216,10 @@ class Jobs:
                 raise ValueError("此任务无法重试或重新识别。")
             if state.get("poll_only"):
                 return self._resume_cloud(state)
+            if candidate_only and not force:
+                raise ValueError("只有重新识别才能生成对照候选。")
+            if force:
+                state = dict(state, candidate_only=candidate_only)
         return self._resubmit(state, force=force or state.get("force", False))
 
     def _resubmit(self, state, *, force):
@@ -225,7 +229,7 @@ class Jobs:
         with path.open("rb") as src:
             return self._submit(src, path.suffix.lower(), state["tier"], state["priority"], state["provider"],
                                 path=state["path"], expected=state["id"], force=force, pinned=state.get("pinned", False),
-                                page_range=state.get("page_range"))
+                                page_range=state.get("page_range"), candidate_only=state.get("candidate_only", False))
 
     def lookup(self, job_id):
         with self.lock:
@@ -274,7 +278,7 @@ class Jobs:
             if page_range and not state["path"]:
                 state["page_range"] = list(page_range)
             if prev and prev["status"] == "done":
-                state.update({k: prev[k] for k in ("pages", "seconds") if k in prev})
+                state.update({k: prev[k] for k in ("pages", "seconds", "candidate") if k in prev})
             self.jobs[job_id] = state
             if not damaged:
                 self.record(state)
@@ -300,7 +304,7 @@ class Jobs:
         return self._submit(stream, ".pdf", "advanced", "agentero")
 
     def _submit(self, src, ext, tier, priority, provider="local", *, path="", expected=None, force=False, pinned=False,
-                page_range=None):
+                page_range=None, candidate_only=False):
         entered = time.monotonic()
         size = src.seek(0, os.SEEK_END)
         if not 0 < size <= MAX_BYTES:
@@ -344,6 +348,9 @@ class Jobs:
                 if existing is None:
                     state = dict(id=job_id, markdown=None, error=None, status="queued", cached=False, path=path,
                                  provider=provider, tier=tier, priority=priority, force=force, pinned=pinned)
+                    state["model"] = "MinerU Cloud VLM" if provider == "cloud" else "MinerU2.5-Pro-2605-1.2B"
+                    if candidate_only:
+                        state["candidate_only"] = True
                     if page_range:
                         state["page_range"] = list(page_range)
                     snapshot = self.store.snapshot(job_id) if self.store and not path and provider == "local" else None
@@ -416,7 +423,7 @@ class Jobs:
                 # Serialize the final cancellation check with committing the new files.
                 with self.lock:
                     if not state.get("cancel_requested"):
-                        self.publish(result, dest)
+                        self.publish(result, dest, state)
                         self.cloud_tasks.pop(state["id"])
             final = dict(status="done", markdown=str(dest / "paper.md"),
                          seconds=round(time.monotonic() - started, 2))
@@ -438,7 +445,12 @@ class Jobs:
             self.scheduler.changed.notify_all()
 
     @staticmethod
-    def publish(result, dest):
+    def publish(result, dest, state):
+        if state.get("candidate_only"):
+            candidate = dest.with_name(dest.name + f".candidate-{time.time_ns()}")
+            result.rename(candidate)
+            state["candidate"] = str(candidate / "paper.md")
+            return
         backup = None
         if dest.exists():
             # Preserve partially deleted or user-edited outputs during recovery.

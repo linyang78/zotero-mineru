@@ -51,6 +51,10 @@ async function startup({ id }) {
       onCommand(event) { return showStorageDialog(event.target.ownerGlobal); }
     }, {
       menuType: 'menuitem',
+      onShowing(_, {menuElem}) { menuElem.setAttribute('label', tr('MinerU 版本历史…', 'MinerU Version History…')); },
+      onCommand(event) { return showHistory(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
       onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 质量检查与局部识别…', 'MinerU Quality and Page Review…')); },
       onCommand(event) { return showReview(event.target.ownerGlobal); }
     }, {
@@ -71,6 +75,7 @@ function shutdown() {
   endBatchLease();
   taskDialog?.close();
   storageDialog?.close();
+  historyDialog?.close();
   reviewDialog?.close();
   workspaceDialog?.close();
   notebookDialog?.close();
@@ -327,7 +332,7 @@ async function checkRecognition(task, batch) {
   }
   if (old) {
     await old.relinkAttachmentFile(file);
-    await registerStorage(source, old);
+    await registerStorage(source, old, state);
     return state;
   }
   const md = await Zotero.Attachments.linkFromFile({
@@ -344,7 +349,7 @@ async function checkRecognition(task, batch) {
       await md.save();
     });
   }
-  await registerStorage(source, md);
+  await registerStorage(source, md, state);
   return state;
 }
 

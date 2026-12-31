@@ -133,7 +133,8 @@ def run(mode):
         scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js", "qa_sync.js",
                         "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js",
                         "qa_quality.js", "qa_page_changes.js", "qa_review.js",
-                        "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js"])
+                        "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js",
+                        "qa_history.js", "qa_history_backup.js", "qa_history_dialog.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

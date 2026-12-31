@@ -44,6 +44,23 @@ class TestJobs(unittest.TestCase):
         client.headers["Authorization"] = "Bearer test"
         return client
 
+    def test_reprocessing_candidate_preserves_current_and_deduplicated_cache(self):
+        api = self.service()
+        job = self.finish(self.pdf)
+        md = Path(job["markdown"])
+        md.write_text("keep my edits")
+        route = "/jobs/" + job["id"] + "/reprocess"
+        self.assertEqual(api.post(route, json={"candidate_only":True}).status_code, 200)
+        self.assertTrue(self.jobs.wait(5))
+        result = self.jobs.lookup(job["id"])
+        self.assertEqual(md.read_text(), "keep my edits")
+        self.assertEqual(result["markdown"], str(md))
+        self.assertEqual(Path(result["candidate"]).read_text(), "sample")
+        cached = self.jobs.submit(self.pdf)
+        self.assertTrue(cached["cached"])
+        self.assertEqual(cached["markdown"], str(md))
+        self.assertEqual(cached["candidate"], result["candidate"])
+
     def test_task_center_actions_and_guards(self):
         api = self.service()
         api.headers.clear()

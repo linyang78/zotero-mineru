@@ -120,7 +120,7 @@ function showTaskCenter(window) {
     queued: tr('排队中', 'Queued'), running: tr('识别中', 'Parsing'),
     done: tr('已完成', 'Done'), error: tr('失败', 'Failed')
   };
-  let pending = [], timer, lite = false, updating = false;
+  let pending = [], timer, lite = false, staging = false, updating = false;
   function status(message, error = false) {
     get('status').textContent = message;
     get('status').dataset.error = String(error);
@@ -169,7 +169,14 @@ function showTaskCenter(window) {
         if (action === 'cancel' && cloud && !window.confirm(tr('停止等待此任务？已上传的任务可能继续计费。', 'Stop waiting for this job? Submitted work may still incur charges.'))) return;
         if (action === 'retry' || action === 'reprocess') {
           let prompt = label + '\n' + job.path;
-          if (action === 'reprocess') prompt += '\n\n' + tr('将备份旧目录并替换当前结果。请先保存人工修改。', 'The previous folder will be backed up and the current result replaced. Save your edits first.');
+          if (action === 'reprocess') {
+            if (staging) body.candidate_only = true;
+            prompt += '\n\n' + (staging
+              ? tr('仅生成候选。完成后选择对应文档并点击“对比候选”，确认前不会替换正文。',
+                'Generate a candidate only. Select the matching document and choose Compare candidate when ready. The current text stays unchanged until confirmed.')
+              : tr('旧版服务会备份并替换当前结果。要先对比候选，请更新至 2.3.0。',
+                'The older service backs up and replaces current results. Upgrade to 2.3.0 for candidate preview.'));
+          }
           if (cloud) {
             prompt += '\n\n' + (job.poll_only && action === 'retry'
               ? tr('仅查询已有云端任务，不重新上传。', 'Check the existing cloud job without uploading again.')
@@ -188,6 +195,18 @@ function showTaskCenter(window) {
     if (!job.path || job.review_required) return row;
     if (job.can_retry) add('retry', job.poll_only ? tr('查询云端', 'Check cloud job') : tr('重试', 'Retry'));
     if (job.can_force) add('reprocess', tr('重新识别', 'Reprocess'));
+    if (job.status === 'done' && job.candidate) {
+      const compare = element('button', tr('对比候选', 'Compare candidate'));
+      compare.dataset.action = 'compare';
+      compare.dataset.job = job.id;
+      compare.onclick = () => {
+        const files = selection(window.ZoteroPane.getSelectedItems(), true);
+        if (busy || files.length !== 1) return status(tr('请先在文库中选择一份对应的已识别文档。', 'Select one matching parsed document in the library first.'),true);
+        dialog.close();
+        showReview(window, files, 0, job);
+      };
+      actions.append(compare);
+    }
     return row;
   }
 
@@ -222,6 +241,7 @@ function showTaskCenter(window) {
   function paint(health, jobs) {
     const s = health.scheduler, mem = s.memory;
     lite = health.engine === 'cloud';
+    staging = !!s.server_version && Services.vc.compare(s.server_version,'2.3.0') >= 0;
     get('version').textContent = 'XPI ' + COMPONENT_VERSION + tr(' · 服务 ', ' · Service ') + s.server_version;
     get('gpu').hidden = lite;
     tuning(health, jobs);

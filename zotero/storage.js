@@ -91,7 +91,7 @@ async function storageBundle(path) {
   return { files, bytes, images, hash };
 }
 
-async function registerStorage(source, md) {
+async function registerStorage(source, md, recognition) {
   const mode = setting('storageMode');
   const automatic = mode === 'custom' || mode === 'internal';
   try {
@@ -99,6 +99,12 @@ async function registerStorage(source, md) {
       const path = md.getFilePath();
       const db = await storageRecords();
       const original = await syncFileHash(source.getFilePath());
+      if (recognition) {
+        const doc = {source, md, path, sourcePath:source.getFilePath(), sourceHash:original,
+          hash:await syncFileHash(path), text:await IOUtils.readUTF8(path), map:await reviewMapText(path)};
+        await recordVersion(doc, {operation:recognition.cached ? 'baseline' : 'original',
+          provider:recognition.provider, tier:recognition.tier, model:recognition.model});
+      }
       const { hash } = await storageBundle(path);
       db.records[md.key] = { source: source.key, original, initial: hash,
         current: { path, hash, internal: md.isStoredFileAttachment() } };
@@ -111,6 +117,7 @@ async function registerStorage(source, md) {
   }
   catch (error) {
     if (automatic) throw new Error(tr('已保留原关联，自动迁移未完成。', 'Original link kept. Automatic migration failed. ') + error.message);
+    if (recognition) throw new Error(tr('已保留附件，请核对存储和历史记录。', 'Attachment kept. Check storage and history. ') + error.message);
   }
 }
 
