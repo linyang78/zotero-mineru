@@ -18,7 +18,8 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(update_manifest(package), published)
             with ZipFile(package) as archive:
                 self.assertIsNone(archive.testzip())
-                self.assertEqual(set(archive.namelist()), {"bootstrap.js", "manifest.json", "preferences.xhtml"})
+                self.assertEqual(set(archive.namelist()), {"bootstrap.js", "manifest.json", "preferences.xhtml",
+                                                           "locale/en-US/zotero-mineru.ftl"})
                 manifest = json.loads(archive.read("manifest.json"))
                 script = archive.read("bootstrap.js").decode()
             self.assertIn("KaTeX 0.19.6", script)

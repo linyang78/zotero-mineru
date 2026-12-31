@@ -249,6 +249,10 @@ async function initPreferences(root) {
   async function saveOptions() {
     const conf = options();
     if (conf.path) await findCLI(conf.path);
+    if (setting('path') !== conf.path || setting('profile') !== conf.profile) {
+      lastNotebookAccount = null;
+      clearColumnSync();
+    }
     save('path', conf.path);
     save('profile', conf.profile);
     save('format', field('format').value);
@@ -278,6 +282,8 @@ async function initPreferences(root) {
   async function connect(login) {
     const conf = await saveOptions();
     if (login) {
+      lastNotebookAccount = null;
+      clearColumnSync();
       show('result', tr('请在浏览器中完成 Google 登录。', 'Complete Google sign-in in your browser.'));
       await nlm(['login', '--storage', 'protected'], conf);
     }

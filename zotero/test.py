@@ -68,6 +68,7 @@ def launch(root, config, harness, *, timeout=120, visible=False, instrument=None
     with ZipFile(bundle) as zipin:
         manifest = zipin.read("manifest.json")
         preferences = zipin.read("preferences.xhtml")
+        locale = zipin.read("locale/en-US/zotero-mineru.ftl")
         plugin_id = json.loads(manifest)["applications"]["zotero"]["id"]
         script = zipin.read("bootstrap.js").decode()
     if instrument:
@@ -79,6 +80,7 @@ def launch(root, config, harness, *, timeout=120, visible=False, instrument=None
     with ZipFile(extensions / (plugin_id + ".xpi"), "w") as archive:
         archive.writestr("manifest.json", manifest)
         archive.writestr("preferences.xhtml", preferences)
+        archive.writestr("locale/en-US/zotero-mineru.ftl", locale)
         archive.writestr("bootstrap.js", script + "\nconst fixture = " + json.dumps(config) + ";\n" + harness)
     if not visible:
         return run_headless(exe, root, timeout, real_home=bool(config.get("readNotebooks") or config.get("live")))

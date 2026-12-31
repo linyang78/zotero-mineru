@@ -91,8 +91,8 @@ async function storageBundle(path) {
   return { files, bytes, images, hash };
 }
 
-async function registerStorage(source, md, recognition) {
-  const mode = setting('storageMode');
+async function registerStorage(source, md, recognition, background = false) {
+  const mode = background ? 'linked' : setting('storageMode');
   const automatic = mode === 'custom' || mode === 'internal';
   try {
     await storageWrite(async () => {

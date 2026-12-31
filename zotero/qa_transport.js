@@ -21,6 +21,11 @@ async function qaTransport(window, root, check) {
   const cloudEcho = await request('/echo', token, path, 'normal', 'cloud');
   check(!('provider' in priority) && cloudEcho.provider === 'cloud' && cloudEcho.auth,
     'H09', '仅显式云端请求携带 provider=cloud，仍用回环鉴权');
+  const regular = await request('/echo',token,path,'normal',undefined,'standard');
+  const advanced = await request('/echo',token,path,'interactive',undefined,'advanced');
+  const remote = await request('/echo',token,path,'batch','cloud','standard');
+  check(regular.tier === 'standard' && !advanced.tier && !remote.tier && remote.provider === 'cloud',
+    'H10','分类本地精度按文档生效，不改变全局或云端');
   for (const status of [401,403]) {
     const e = await error(request('/' + status, token));
     check(e instanceof ServiceError && e.message.includes('令牌'), 'H' + status, 'HTTP ' + status + ' 中止并提示鉴权');

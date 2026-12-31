@@ -1,5 +1,6 @@
 // This file is bundled into bootstrap.js. Only an explicit upload click may call source add.
 let notebookDialog;
+let lastNotebookAccount;
 const NOTEBOOK_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 class NotebookError extends Error {}
 
@@ -490,6 +491,7 @@ async function showNotebook(window, items) {
           throw new Error(tr('未收到来源 ID，请先检查笔记本', 'Source ID missing. Check the notebook first.'));
         }
         await recordNotebookSync(db, entry, 'done', result.source_id);
+        clearColumnSync();
         targets(choice);
         state.textContent = !pdf && !row.markdown && batch.cached ? tr('已上传（复用缓存）', 'Uploaded from cache') : tr('已上传', 'Uploaded');
         ok++;
@@ -530,7 +532,10 @@ async function showNotebook(window, items) {
   try {
     search.focus();
     const loaded = (async () => {
+      lastNotebookAccount = null;
+      clearColumnSync();
       account = await notebookAccount(options);
+      lastNotebookAccount = account;
       if (!dialog.open) return null;
       return Promise.all([uploadCandidates(items), nlm(['notebook', 'list'], options), loadNotebookSync()]);
     })();

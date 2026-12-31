@@ -26,6 +26,7 @@ The XPI includes the [KaTeX 0.19.6](https://www.npmjs.com/package/katex/v/0.19.6
 | [MinerU Precision API](https://mineru.net/apiManage/docs) | Optional VLM service · 可选的官方云端识别 | Provider terms and quotas · 官方服务条款与额度 |
 | [MinerU2.5-Pro-2605-1.2B](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) and [Torch model bundle](https://huggingface.co/opendatalab/MinerU-4.5_models_torch) | Local model weights · 本地模型权重 | Each model card · 各自模型页面 |
 | [Zotero](https://github.com/zotero/zotero) | Zotero 10 plugin host, menus, preferences and attachment APIs · 插件宿主、菜单、设置与附件接口 | [AGPL-3.0](https://github.com/zotero/zotero/blob/main/COPYING) |
+| [Zotero plugin development](https://www.zotero.org/support/dev/client_coding/plugin_development) | Native item tree columns, item pane sections and notification events · 原生列表列、阅读器面板及事件监听 | Zotero documentation |
 | [Zotero file storage](https://www.zotero.org/support/attaching_files) | Linked and stored attachments, file sync behavior · 链接与内部附件、文件同步说明 | Zotero documentation |
 | [InternLM / LMDeploy](https://github.com/InternLM/lmdeploy) | TurboMind VLM inference · 视觉语言模型推理 | Apache-2.0 |
 | [PyTorch](https://github.com/pytorch/pytorch) | CUDA tensor runtime · GPU 张量计算 | [BSD-style license](https://github.com/pytorch/pytorch/blob/main/LICENSE) |

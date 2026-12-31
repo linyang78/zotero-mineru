@@ -44,6 +44,10 @@ Zotero.uiReadyPromise.then(async () => {
       await qaHistory(window, root, check);
       await qaHistoryBackup(window, root, check);
       await qaHistoryDialog(window, root, check);
+      await qaColumns(window, root, check);
+      await qaLibraryStatus(window, root, check);
+      await qaCollectionRules(window, root, check);
+      await qaReaderSidebar(window, root, check);
     }
   }
   catch (e) {

@@ -62,12 +62,13 @@ def build(target=XPI, *, release=False):
                  f"const COMPONENT_URL = '{REPO}/releases/download/v{version}/{WINDOWS.name}';\n"
                  f"const COMPONENT_SHA256 = '{hashlib.sha256(blob).hexdigest()}';\n")
     with ZipFile(target, "w") as archive:
-        for name in ("manifest.json", "preferences.xhtml"):
+        for name in ("manifest.json", "preferences.xhtml", "locale/en-US/zotero-mineru.ftl"):
             write(archive, name, (HERE / name).read_text(encoding="utf-8"))
         scripts = ("language.js", "bootstrap.js", "notebook.js", "sync.js", "settings.js",
                    "components.js", "installer.js", "tasks.js", "attachment.js", "storage.js", "storage_dialog.js",
                    "quality.js", "page_changes.js", "review.js", "pdf_view.js", "markdown_view.js", "workspace.js",
-                   "history.js", "history_backup.js", "history_dialog.js")
+                   "history.js", "history_backup.js", "history_dialog.js", "columns.js", "library_status.js",
+                   "collection_rules.js", "reader_sidebar.js")
         write(archive, "bootstrap.js", installer + katex() + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 

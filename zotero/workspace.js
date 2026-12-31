@@ -1,6 +1,6 @@
 let workspaceDialog;
 
-function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
+function showWorkspace(window, items = window.ZoteroPane.getSelectedItems(), initialPage = 1) {
   if (workspaceDialog?.open) return workspaceDialog;
   const dialog = workspaceDialog = window.MozXULElement.parseXULToFragment(`
     <dialog xmlns="http://www.w3.org/1999/xhtml" id="mineru-workspace" aria-labelledby="mw-heading" aria-busy="true">
@@ -340,7 +340,7 @@ function showWorkspace(window, items = window.ZoteroPane.getSelectedItems()) {
     }
     else get('placeholder').textContent = tr('请使用原阅读器查看 CAJ。', 'Use the original reader to view CAJ files.');
     if (!dialog.open) { await viewer?.close(); return; }
-    await paint(1, true);
+    await paint(Math.min(initialPage, total()), true);
   }
   function navigate(n) {
     if (!editing) perform(() => paint(n));

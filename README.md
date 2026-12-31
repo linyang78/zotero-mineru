@@ -6,6 +6,16 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## Zotero library and PDF reader in 2.4
+
+Open **Tools → MinerU Status Filter** and choose selected items, the current collection or your personal library. **Scan locally** checks source digests, links, review flags and duplicate content. Filter the results and select matching attachments in Zotero. The optional **MinerU parsing**, **MinerU flags** and **MinerU sync record** columns are in the library column picker. They read a session cache. Scan again after external file changes.
+
+The sync column reflects local receipts for the account last verified in this session. It makes no network request and cannot establish the live state of a notebook. Review flags are counts of potential issues, not a quality score.
+
+Select a personal collection and open **Tools → MinerU Collection Rules** to set local quality and queue priority. These settings apply to direct members. When more than one collection matches, a manual parse prefers the selected one, then falls back to collection key order. The GPU strategy remains shared. Automatic local parsing is **off by default**. If enabled, only newly added local PDFs and CAJs qualify. Existing items and items moved into the collection are skipped. The automatic action uses local linked Markdown and cannot send documents to cloud services.
+
+In the PDF reader's item pane, expand **MinerU Markdown**. A verified page map lets the panel follow the current page. Otherwise it shows the whole document and explains the limitation. Copy Markdown, text with local images, or an individual formula. Use **Workspace** for editing and comparison.
+
 ## Version history and backups in 2.3
 
 Select a parsed item and open **Tools → MinerU Version History** or use **History** in the workspace. Choose any two saved versions. Check the highlighted text, image changes and page map before choosing **Restore Right Version**. Restoration keeps the current version in history and adds a new entry. Files with missing images or a changed original are blocked from restoration.

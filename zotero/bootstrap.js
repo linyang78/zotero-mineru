@@ -47,6 +47,14 @@ async function startup({ id }) {
       onCommand(event) { return showTaskCenter(event.target.ownerGlobal); }
     }, {
       menuType: 'menuitem',
+      onShowing(_, {menuElem}) { menuElem.setAttribute('label', tr('MinerU 状态筛选…','MinerU Status Filter…')); },
+      onCommand(event) { return showLibraryStatus(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
+      onShowing(_, {menuElem}) { menuElem.setAttribute('label', tr('MinerU 分类规则…','MinerU Collection Rules…')); },
+      onCommand(event) { return showCollectionRules(event.target.ownerGlobal); }
+    }, {
+      menuType: 'menuitem',
       onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU Markdown 存储…', 'MinerU Markdown Storage…')); },
       onCommand(event) { return showStorageDialog(event.target.ownerGlobal); }
     }, {
@@ -69,9 +77,16 @@ async function startup({ id }) {
       }
     }]
   });
+  await registerColumns(id);
+  await registerReaderSidebar(id);
+  await startCollectionRules();
 }
 
 function shutdown() {
+  stopCollectionRules();
+  unregisterReaderSidebar();
+  unregisterColumns();
+  libraryStatusDialog?.close();
   endBatchLease();
   taskDialog?.close();
   storageDialog?.close();
@@ -129,12 +144,12 @@ function selection(items, exporting) {
 class ServiceError extends Error {}
 class OfflineError extends ServiceError {}
 
-async function request(route, token, path, priority, provider) {
+async function request(route, token, path, priority, provider, tier) {
   const headers = token ? { Authorization: 'Bearer ' + token } : {};
   if (path) headers['Content-Type'] = 'application/json';
   const xhr = await Zotero.HTTP.request(path ? 'POST' : 'GET', SERVICE + route, {
     headers, body: path ? JSON.stringify({ path, priority, provider,
-      tier: !provider && setting('tier') === 'standard' ? 'standard' : undefined }) : undefined, logBodyLength: 0,
+      tier: !provider && (tier || setting('tier')) === 'standard' ? 'standard' : undefined }) : undefined, logBodyLength: 0,
     responseType: 'json', successCodes: false, anon: true, dontCache: true,
     followRedirects: false, timeout: route === '/health' ? 3000 : 30000, errorDelayMax: 0
   }).catch(() => null);
@@ -255,6 +270,7 @@ async function submitRecognition(source, batch) {
     throw new Error(tr('Zotero 仅允许在个人文库添加链接附件。', 'Linked attachments require your personal Zotero library.'));
   }
   const old = linked(source);
+  if (batch.automatic && old) return false;
   const oldPath = old?.getFilePath();
   if (old && await fileVersion(await old.getFilePathAsync())) return false;
   if (old && (old.isStoredFileAttachment() || (await storageRecords()).records[old.key]?.previous)) {
@@ -277,8 +293,12 @@ async function submitRecognition(source, batch) {
       throw new Error(tr('确认后源文件已变化，已取消这份上传。', 'File changed after confirmation. Upload canceled.'));
     }
   }
-  const job = await request('/jobs', batch.token, path, batch.scheduler ? batch.priority ?? 'interactive' : undefined,
-    batch.cloud ? 'cloud' : undefined);
+  const rule = batch.cloud || batch.automatic ? null : collectionRuleFor(source, batch.collection);
+  if (batch.automatic && (batch.cloud || await fileVersion(path) !== batch.expectedVersion ||
+      !automaticRuleAllowed(source,batch))) return false;
+  const priority = rule?.priority || batch.priority || 'interactive';
+  const job = await request('/jobs', batch.token, path, batch.scheduler ? priority : undefined,
+    batch.cloud ? 'cloud' : undefined, batch.tier || rule?.tier);
   if (!(typeof job.id === 'string' && job.id.trim()) && !Number.isSafeInteger(job.id)) {
     throw new ServiceError(tr('没有收到有效的任务编号。', 'The service returned an invalid task ID.'));
   }
@@ -318,6 +338,8 @@ async function checkRecognition(task, batch) {
   }
   if (state.status === 'error') throw new Error(serviceText(state.error) || tr('识别失败。', 'Parsing failed.'));
   if (state.status !== 'done') throw new ServiceError(tr('未知的任务状态。', 'Unknown task status.'));
+  if (batch.automatic && !automaticRuleAllowed(source,batch)) throw new ServiceError(
+    tr('自动识别条件已变化，保留本机结果。', 'Automatic rules changed. The local result is retained.'));
 
   const file = state.markdown;
   if (typeof file !== 'string' || !/^[a-z]:[\\/].+\.md$/i.test(file) || !await fileVersion(file)) {
@@ -332,7 +354,7 @@ async function checkRecognition(task, batch) {
   }
   if (old) {
     await old.relinkAttachmentFile(file);
-    await registerStorage(source, old, state);
+    await registerStorage(source, old, state, batch.automatic);
     return state;
   }
   const md = await Zotero.Attachments.linkFromFile({
@@ -349,7 +371,7 @@ async function checkRecognition(task, batch) {
       await md.save();
     });
   }
-  await registerStorage(source, md, state);
+  await registerStorage(source, md, state, batch.automatic);
   return state;
 }
 
@@ -405,7 +427,8 @@ async function run(window, items, action) {
       window.alert(exporting ? tr('请先用 MinerU 识别所选论文。', 'Parse the selected papers with MinerU first.') : tr('没有选中含 PDF 或 CAJ 的条目。', 'Select items with a PDF or CAJ attachment.'));
       return;
     }
-    const batch = { priority: priorityFor(files.length), cloud: action === 'cloud' };
+    const batch = { priority: priorityFor(files.length), cloud: action === 'cloud',
+      collection:window.ZoteroPane?.getSelectedCollection?.() };
     if (batch.cloud) {
       batch.approved = new Map();
       const names = [];

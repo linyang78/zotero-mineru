@@ -134,7 +134,8 @@ def run(mode):
                         "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js",
                         "qa_quality.js", "qa_page_changes.js", "qa_review.js",
                         "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js",
-                        "qa_history.js", "qa_history_backup.js", "qa_history_dialog.js"])
+                        "qa_history.js", "qa_history_backup.js", "qa_history_dialog.js",
+                        "qa_columns.js", "qa_library_status.js", "qa_collection_rules.js", "qa_reader_sidebar.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":
@@ -169,7 +170,8 @@ def run(mode):
     if "error" in result:
         raise AssertionError(result["error"])
     with ZipFile(root / "production.xpi") as bundle:
-        assert sorted(bundle.namelist()) == ["bootstrap.js", "manifest.json", "preferences.xhtml"]
+        assert sorted(bundle.namelist()) == ["bootstrap.js", "locale/en-US/zotero-mineru.ftl",
+                                            "manifest.json", "preferences.xhtml"]
         result["bundle_js_sha256"] = hashlib.sha256(bundle.read("bootstrap.js")).hexdigest()
     if mode == "gpu":
         assert before == [digest(p) for p in inputs]

@@ -262,6 +262,8 @@ async function replaceReview(doc, text, map, meta) {
     await writeReview(doc.path, text, map);
     if (await IOUtils.readUTF8(doc.path) !== text) throw reviewConflict();
     await recordVersion({...doc, text, map, hash:historyHash(text)}, meta);
+    clearColumnStatus(doc.source);
+    refreshStatusColumns();
   }
   catch (error) {
     const current = await IOUtils.readUTF8(doc.path);
