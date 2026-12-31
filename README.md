@@ -6,15 +6,11 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
-## Version 2.6.1 and the withdrawal of 3.0.0
+## GPU memory sharing in 2.6.1
 
-Version 3.0.0 has been withdrawn. Version 2.6.1 keeps document parsing, review, Gemini Notebook and export features. The local research library and its semantic search service have been removed. Existing local index files are left untouched.
+Open **Tools → MinerU Task Center** or the desktop scheduler and enable **Yield VRAM to other local models**. MinerU can pause new work and release its own GPU workers while other compute processes use the card. [See how memory sharing works](#gpu-management-and-cli).
 
-- **Using 2.6.0 or earlier** — use Check for Updates in the Zotero plugin manager. Automatic updates work with the public feed included since 1.8.0.
-- **Already using 3.0.0** — Zotero will not downgrade automatically. Download the [2.6.1 XPI](https://github.com/linyang78/zotero-mineru/releases/download/v2.6.1/zotero-mineru.xpi). In **Tools → Plugins → gear → Install Plugin From File**, select the XPI and confirm installation over the existing extension. Keep your profile and linked outputs.
-- **Local service** — changing the XPI does not replace the service. For managed installs, wait until idle, select the original component folder and edition, then choose **Update → Check and Preview → Confirm Plan**. Verify the target is 2.6.1. Only an explicit Update permits the managed 3.0.0 to 2.6.1 transition. Source installations should use a fresh [2.6.1 source folder](https://github.com/linyang78/zotero-mineru/archive/refs/tags/v2.6.1.zip) and keep existing output directories.
-
-Use **Yield VRAM to other local models** in Task Center with the 2.6.1 service. This optional control responds to other GPU compute processes. [How it works](#gpu-management-and-cli)
+Update the Zotero extension and local Windows service separately. For managed installations, wait until the service is idle, select the original folder and edition and choose **Update → Check and Preview → Confirm Plan**.
 
 ## Export documents in 2.6
 
