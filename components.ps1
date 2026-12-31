@@ -1,0 +1,213 @@
+param(
+    [Parameter(Mandatory)][string]$Root,
+    [Parameter(Mandatory)][ValidateSet('local','full','notebook')][string]$Plan,
+    [Parameter(Mandatory)][ValidateSet('install','verify','repair','update','uninstall','rollback')][string]$Action,
+    [ValidateSet('huggingface','modelscope')][string]$Source = 'huggingface',
+    [string]$Cli,
+    [switch]$ReuseService,
+    [Parameter(Mandatory)][string]$State
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$utf8 = [Text.UTF8Encoding]::new($false)
+$result = @{ step='check'; done=$false; ok=$false; message=''; service=''; cli='' }
+
+function Write-ComponentJson($path, $value) {
+    $temp = "$path.$([Guid]::NewGuid().ToString('N')).tmp"
+    [IO.File]::WriteAllText($temp, ($value | ConvertTo-Json -Compress), $utf8)
+    if ([IO.File]::Exists($path)) {
+        [IO.File]::Replace($temp, $path, [NullString]::Value)
+    } else {
+        [IO.File]::Move($temp, $path)
+    }
+}
+
+function Set-ComponentStep($name) {
+    if ([IO.File]::Exists("$State.cancel")) { throw 'cancelled' }
+    $result.step = $name
+    Write-ComponentJson $State $result
+}
+
+function Read-ComponentManifest($file) {
+    $record = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    $prefix = '^' + [regex]::Escape("$base\")
+    if (($record.service -and $record.service -notmatch ($prefix + 's-[0-9a-f]{8}$')) -or
+        ($record.cli -and $record.cli -notmatch ($prefix + 'n-[0-9a-f]{8}\\Scripts\\nlm\.exe$'))) {
+        throw 'Invalid component path'
+    }
+    return $record
+}
+
+function Get-ComponentUV {
+    $hash = '4075A09490327D2BEDFACC807FA48252FB93647C5BD7EF28F00E579160EA3FB5'
+    $installed = Get-Command uv.exe -CommandType Application -ErrorAction SilentlyContinue
+    if ($installed -and (Get-FileHash -LiteralPath $installed.Source).Hash -eq $hash) {
+        return $installed.Source
+    }
+    $directory = Join-Path $cache 'uv-0.13.1'
+    $exe = Join-Path $directory 'uv.exe'
+    if (!(Test-Path -LiteralPath $exe)) {
+        $archive = "$directory.zip"
+        $checksum = '3B2661A463A5BAEA7F5076EA2B25AB71D77F36A6C0D809E5350651792F80A672'
+        if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $checksum) {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -OutFile $archive -Uri 'https://github.com/astral-sh/uv/releases/download/0.13.1/uv-x86_64-pc-windows-msvc.zip'
+        }
+        if ((Get-FileHash -LiteralPath $archive).Hash -ne $checksum) { throw 'checksum' }
+        Expand-Archive -LiteralPath $archive -DestinationPath $directory
+    }
+    if ((Get-FileHash -LiteralPath $exe).Hash -ne $hash) { throw 'checksum' }
+    return $exe
+}
+
+function Invoke-ComponentProcess($exe, [string[]]$arguments, $directory) {
+    # Only fixed arguments and validated local file paths are passed to the executable.
+    $start = [Diagnostics.ProcessStartInfo]::new($exe, ('"' + ($arguments -join '" "') + '"'))
+    $start.WorkingDirectory = $directory
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $out = $process.StandardOutput.ReadToEndAsync()
+    $err = $process.StandardError.ReadToEndAsync()
+    while (!$process.WaitForExit(500)) {
+        if ([IO.File]::Exists("$State.cancel")) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw 'cancelled'
+        }
+    }
+    if ($process.ExitCode) {
+        if ($err.Result -match 'hash mismatch|does not match hash|integrity check failed|damaged model') { throw 'checksum' }
+        if ($err.Result -match 'Permission denied|Access is denied') { throw 'permission' }
+        if ($err.Result -match 'No space left|disk full') { throw 'space' }
+        throw "Failed at $($result.step)"
+    }
+}
+
+function New-ComponentEnvironment($folder, $lock, $step) {
+    Set-ComponentStep 'python'
+    Invoke-ComponentProcess $uv @('venv','--managed-python','--python','3.12.15',$folder) $base
+    Set-ComponentStep $step
+    $options = @('pip','install','--python',"$folder\Scripts\python.exe",'--require-hashes','-r',"$PSScriptRoot\$lock")
+    if ($lock -eq 'gpu.lock') { $options += '--torch-backend=cu130' }
+    else { $options += '--only-binary=:all:' }
+    Invoke-ComponentProcess $uv $options $base
+}
+
+function Test-ComponentService($folder, $install) {
+    $python = "$folder\.venv\Scripts\python.exe"
+    Set-ComponentStep 'cuda'
+    Invoke-ComponentProcess $python @('-B','-X','utf8','-c','from engine import prepare_cuda; prepare_cuda()') $folder
+    Set-ComponentStep 'caj'
+    & "$folder\install-caj.ps1" -Cache $cache -Verify:(!$install)
+    Set-ComponentStep 'models'
+    $options = @('-B','-X','utf8','download.py','--source',$Source)
+    if (!$install) { $options += '--verify' }
+    Invoke-ComponentProcess $python $options $folder
+}
+
+function Test-ComponentCLI($path) {
+    Set-ComponentStep 'verify'
+    $scripts = Split-Path -Parent $path
+    if (!(Test-Path -LiteralPath "$scripts\..\Lib\site-packages\notebooklm_mcp_cli-0.21.3.dist-info\METADATA")) {
+        throw 'Invalid CLI version'
+    }
+    Invoke-ComponentProcess $path @('login','--help') $base
+}
+
+try {
+    if ($State -notmatch '^[a-z]:\\' -or $Root -notmatch '^[a-z]:\\' -or $Root -match '[*?"<>|]') {
+        throw 'Invalid local path'
+    }
+    Set-ComponentStep 'check'
+    $base = [IO.Path]::GetFullPath((Join-Path $Root 'ZoteroMinerU'))
+    $active = Join-Path $base 'active.json'
+    $previous = Join-Path $base 'previous.json'
+    $cache = Join-Path $base 'cache'
+    $service = $Plan -ne 'notebook' -and !$ReuseService
+    $notebook = $Plan -ne 'local' -and !$Cli
+    if ($Cli -and ($Cli -notmatch '^[a-z]:\\.+\\nlm\.exe$' -or ![IO.File]::Exists($Cli))) { throw 'Invalid CLI path' }
+    if ($Action -ne 'install' -and ![IO.File]::Exists($active)) { throw 'No managed components' }
+    [IO.Directory]::CreateDirectory($base) | Out-Null
+    try { $lock = [IO.File]::Open("$base\installer.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw 'busy' }
+    $current = [pscustomobject]@{service=''; cli=''; serviceVersion=''; cliVersion=''}
+    if ([IO.File]::Exists($active)) { $current = Read-ComponentManifest $active }
+    $next = $current.psobject.Copy()
+    if ($Action -eq 'rollback') {
+        $next = Read-ComponentManifest $previous
+        if ($next.service) { Test-ComponentService $next.service $false }
+        if ($next.cli) { Test-ComponentCLI $next.cli }
+    } elseif ($Action -eq 'uninstall') {
+        # Remove managed registrations only. Keep versions for undo and preserve linked files.
+        if ($service) { $next.service = ''; $next.serviceVersion = '' }
+        if ($notebook) { $next.cli = ''; $next.cliVersion = '' }
+    } else {
+        if ($Action -ne 'install' -and (($service -and !$current.service) -or ($notebook -and !$current.cli))) {
+            throw 'Missing managed component'
+        }
+        $replace = $Action -in @('update','repair')
+        $newService = $service -and (!$current.service -or $replace)
+        $newCli = $notebook -and (!$current.cli -or $replace)
+        if ($newService -or $newCli) {
+            $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($base))
+            if ($drive.AvailableFreeSpace -lt (20GB * [int]$newService + 1GB * [int]$newCli)) { throw 'space' }
+            Set-ComponentStep 'bootstrap'
+            [IO.Directory]::CreateDirectory($cache) | Out-Null
+            $uv = Get-ComponentUV
+            $env:UV_NO_CONFIG = '1'
+            $env:UV_HTTP_TIMEOUT = '300'
+            $env:UV_LINK_MODE = 'copy'
+            $id = [Guid]::NewGuid().ToString('N').Substring(0,8)
+        }
+        if ($newService) {
+            $folder = Join-Path $base "s-$id"
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {
+                $_.Extension -in @('.py','.cmd','.ps1','.lock') -or $_.Name -in @('requirements.txt','models.sha256')
+            } | Copy-Item -Destination $folder
+            [IO.Directory]::CreateDirectory("$folder\zotero") | Out-Null
+            Copy-Item -LiteralPath "$PSScriptRoot\zotero\manifest.json" -Destination "$folder\zotero"
+            [IO.Directory]::CreateDirectory("$folder\agentero") | Out-Null
+            Copy-Item -LiteralPath "$PSScriptRoot\agentero\bridge.py","$PSScriptRoot\agentero\configure.py" -Destination "$folder\agentero"
+            foreach ($pair in @(@('outputs','outputs'), @('models','models-4.5.6'))) {
+                $target = [IO.Directory]::CreateDirectory("$base\$($pair[1])")
+                New-Item -ItemType Junction -Path "$folder\$($pair[0])" -Target $target.FullName | Out-Null
+            }
+            New-ComponentEnvironment "$folder\.venv" 'gpu.lock' 'dependencies'
+            $next.service = $folder
+            $next.serviceVersion = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
+        }
+        if ($service) { Test-ComponentService $next.service $newService }
+        if ($newCli) {
+            $folder = Join-Path $base "n-$id"
+            if (Test-Path -LiteralPath $folder) { throw 'Version directory already exists' }
+            New-ComponentEnvironment $folder 'notebook.lock' 'notebook'
+            $next.cli = "$folder\Scripts\nlm.exe"
+            $next.cliVersion = '0.21.3'
+        }
+        if ($notebook) { Test-ComponentCLI $next.cli }
+    }
+    if (($next | ConvertTo-Json) -ne ($current | ConvertTo-Json)) {
+        Set-ComponentStep 'activate'
+        Write-ComponentJson $previous $current
+        Write-ComponentJson $active $next
+    }
+    $result.service = $next.service
+    $result.cli = if ($Cli) { $Cli } else { $next.cli }
+    $result.step = 'done'
+    $result.ok = $true
+} catch {
+    $result.message = $result.step
+    if ($_.Exception.Message -in @('space','checksum','permission','busy')) { $result.message = $_.Exception.Message }
+    if ($_.Exception -is [UnauthorizedAccessException] -or $_.Exception.InnerException -is [UnauthorizedAccessException]) {
+        $result.message = 'permission'
+    }
+    $result.step = if ($_.Exception.Message -eq 'cancelled') { 'cancelled' } else { 'failed' }
+} finally {
+    if ($lock) { $lock.Dispose() }
+    $result.done = $true
+    Write-ComponentJson $State $result
+}
+if (!$result.ok) { exit 1 }

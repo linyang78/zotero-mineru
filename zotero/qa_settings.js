@@ -1,3 +1,79 @@
+// Only exercise the settings workflow. The real installer uses separate transport checks.
+async function qaComponents(get, w, check, waitFor) {
+  const root = PathUtils.join(fixture.root, '组件 测试');
+  const cli = PathUtils.join(root, 'Scripts', 'nlm.exe');
+  const original = { nvidiaDriver, findCLI, runComponentAction, cancelComponentAction };
+  const choose = (id, value) => {
+    get(id).value = value;
+    get(id).dispatchEvent(new w.Event('change'));
+  };
+  async function preview() {
+    get('detect').click();
+    await waitFor(() => !get('detect').disabled, 'preview');
+    return get('preview').textContent;
+  }
+  let driver = '581.10', calls = 0, executed = 0, cancel;
+  try {
+    findCLI = async () => '';
+    nvidiaDriver = async () => { calls++; return driver; };
+    runComponentAction = async (options, update) => {
+      executed++;
+      update({ step: 'notebook' });
+      return new Promise(resolve => { cancel = () => resolve({ ok: false, step: 'cancelled' }); });
+    };
+    cancelComponentAction = async () => cancel();
+    choose('root', root);
+    choose('plan', 'full');
+    const fresh = await preview();
+    check(fresh.includes('21 GiB') && fresh.includes('Hugging Face') && fresh.includes(NLM_VERSION)
+      && !get('confirm').disabled && !await IOUtils.exists(root) && !executed && !setting('root'),
+      'P01', '合成全新环境预览包含完整计划，不下载、不写文件或偏好');
+    driver = '571.10';
+    choose('source', 'modelscope');
+    check(get('confirm').disabled && (await preview()).includes('ModelScope') && get('confirm').disabled,
+      'P02', '输入变化使旧计划失效，不兼容驱动禁止安装');
+    driver = '';
+    choose('plan', 'local');
+    check((await preview()).includes('580') && get('confirm').disabled,
+      'P03', '无显卡时提示要求并保留 CLI 选择');
+    choose('plan', 'notebook');
+    const only = await preview();
+    check(only.includes('1 GiB') && !only.includes('PyTorch') && !get('confirm').disabled && calls === 3,
+      'P04', 'CLI 方案跳过驱动检测、模型与 GPU 环境');
+    get('confirm').click();
+    await waitFor(() => cancel && !get('cancel').disabled, 'mock component install');
+    get('cancel').click();
+    await waitFor(() => get('progress').textContent.includes('已取消'), 'mock component cancellation');
+    check(executed === 1 && !setting('root') && !setting('path') && get('confirm').disabled,
+      'P05', '取消后不登记组件，不重复执行');
+    await IOUtils.makeDirectory(PathUtils.parent(cli), { createAncestors: true });
+    await IOUtils.writeUTF8(cli, 'synthetic, never execute');
+    const dist = PathUtils.join(root, 'Lib', 'site-packages', 'notebooklm_mcp_cli-' + NLM_VERSION + '.dist-info');
+    await IOUtils.makeDirectory(dist, { createAncestors: true });
+    await IOUtils.writeUTF8(PathUtils.join(dist, 'METADATA'), 'Version: ' + NLM_VERSION + '\r\n');
+    findCLI = async () => cli;
+    const existing = await preview();
+    get('confirm').click();
+    check(existing.includes('复用 CLI') && setting('path') === cli && executed === 1,
+      'P06', '只读外部 CLI 版本，复用时跳过下载与安装器');
+    const both = componentPlan({ root, action: 'install', plan: 'full' }, {
+      active: {}, serviceOK: true, serviceVersion: '1.8.0', cli, cliVersion: NLM_VERSION
+    });
+    check(both.reuseOnly && !both.blocked && both.text.includes('0 GiB') && !both.text.includes('PyTorch'),
+      'P07', '已有兼容服务和 CLI 无需下载 GPU 包');
+    choose('action', 'uninstall');
+    await preview();
+    check(get('confirm').disabled && await IOUtils.exists(cli), 'P08', '禁止卸载不受托管的程序');
+  }
+  finally {
+    ({ nvidiaDriver, findCLI, runComponentAction, cancelComponentAction } = original);
+    choose('action', 'install');
+    choose('plan', 'local');
+    get('path').value = '';
+    Zotero.Prefs.set('mineruLocal.path', '');
+  }
+}
+
 async function qaSettings(window, check) {
   async function waitFor(test, label) {
     for (let n=0;n<220;n++) {
@@ -23,6 +99,7 @@ async function qaSettings(window, check) {
     await waitFor(() => get('health').textContent.includes('GPU Test'), 'health');
     check(!get('prefs').closest('[hidden]') && get('idle').value === '300' && get('reserve').value === '5120',
       'S03', '直接进入设置并从回环服务读取当前参数');
+    await qaComponents(get, w, check, waitFor);
     get('tier').value = 'standard';
     get('tier').dispatchEvent(new w.Event('change'));
     const echo = await request('/echo','local-test','C:/synthetic.pdf');

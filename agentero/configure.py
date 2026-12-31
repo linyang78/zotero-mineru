@@ -43,35 +43,58 @@ def configure(path, token, apply=False):
     if not apply:
         print(f"预览：正文和版面将使用 {BASE}，关闭云端解析故障转移。未写入设置。")
         return
-    backup = path.with_name(f"settings.pre-mineru-{datetime.now():%Y%m%d-%H%M%S-%f}.json")
+    replace_settings(path, original, json.dumps(settings, ensure_ascii=False, indent=2).encode("utf-8"), "mineru")
+    print(f"已切换到 {BASE}，请重新打开 Agentero。")
+
+
+def restore(path):
+    backup = max(path.parent.glob("settings.pre-mineru-*.json"), default=None)
+    if not backup or backup.is_symlink():
+        raise ValueError("未找到可用备份")
+    saved = backup.read_bytes()
+    if not isinstance(json.loads(saved.decode("utf-8-sig")), dict):
+        raise ValueError("备份格式错误")
+    original = path.read_bytes()
+    if original != saved:
+        replace_settings(path, original, saved, "restore")
+    print("已恢复上次切换前的设置。")
+
+
+def replace_settings(path, original, replacement, action):
+    backup = path.with_name(f"settings.pre-{action}-{datetime.now():%Y%m%d-%H%M%S-%f}.json")
     with backup.open("xb") as out:
         out.write(original)
     print(f"原配置已备份至 {backup}，其中含私密设置，请勿分享。")
     temp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with temp:
-            temp.write(json.dumps(settings, ensure_ascii=False, indent=2).encode("utf-8"))
+            temp.write(replacement)
         if path.read_bytes() != original:
             raise ValueError("配置已被其他进程改动，本次未覆盖")
         os.replace(temp.name, path)
     finally:
         Path(temp.name).unlink(missing_ok=True)
-    print(f"已切换到 {BASE}，请重新打开 Agentero。")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="备份后写入 Agentero 设置")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="备份后写入 Agentero 设置")
+    mode.add_argument("--restore", action="store_true", help="备份当前配置后还原最近一次切换前的设置")
     args = parser.parse_args()
     root = os.getenv("XDG_CONFIG_HOME") or os.getenv("APPDATA") or Path.home() / ".config"
     try:
-        if args.apply and os.name == "nt":
+        if (args.apply or args.restore) and os.name == "nt":
             processes = subprocess.check_output(["tasklist.exe", "/FI", "IMAGENAME eq Agentero.exe"],
                                                 creationflags=subprocess.CREATE_NO_WINDOW)
             if b"agentero.exe" in processes.lower():
                 raise SystemExit("请先退出 Agentero 再应用配置。")
-        secret = (Path.home() / ".mineru-local" / "token").read_text(encoding="ascii").strip()
-        check_service(secret)
-        configure(Path(root) / "agentero" / "settings.json", secret, args.apply)
+        path = Path(root) / "agentero" / "settings.json"
+        if args.restore:
+            restore(path)
+        else:
+            secret = (Path.home() / ".mineru-local" / "token").read_text(encoding="ascii").strip()
+            check_service(secret)
+            configure(path, secret, args.apply)
     except (OSError, ValueError, AttributeError) as exc:
         raise SystemExit(f"未修改 Agentero，请检查本地服务和配置文件。{exc}") from None

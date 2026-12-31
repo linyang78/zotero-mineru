@@ -162,7 +162,7 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
-        return dict(server_version="1.8.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
+        return dict(server_version="1.9.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)
 

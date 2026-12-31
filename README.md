@@ -18,7 +18,16 @@ In Zotero for Windows, open **Edit → Settings → MinerU** or **Tools → Mine
 
 If the pane is missing, check that **Zotero MinerU 1.8.0** or later is enabled in the plugin manager. If the service is offline, run `start.cmd`. A token is only needed for cloud recognition.
 
-## Install
+## Install from Zotero
+
+1. Install the [XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) in Zotero 10 on Windows x64. Open **Settings → MinerU → Components for Windows** and choose a permanent local folder.
+2. Choose **Local** for NVIDIA parsing and CAJ, **Local + Gemini Notebook CLI** for both, or **Gemini Notebook CLI only** for existing Markdown and PDFs. The CLI alone needs no GPU. Allow about 20 GiB for local setup and 1 GiB for the CLI, plus space for results, downloads and old versions.
+3. Click **Check and Preview**. Check the versions, sources, destination and any detected external installation. This check does not download anything. **Confirm Plan** authorizes the displayed action. The XPI verifies the separate Windows ZIP against its built-in SHA-256 before running the PowerShell installer. You do not need Git, Python or uv beforehand.
+4. For a new managed service, click **Start Managed Service** and then **Check Service**. For the CLI, click **Sign in to Google** and complete authentication yourself. For Agentero, quit the app before choosing the separate backup and configuration option. Restoring settings also restores unrelated preferences from the most recent backup.
+
+Model downloads go directly to Hugging Face. Select ModelScope explicitly to retry from there. Repeating the plan reuses verified files and resumes partial weights. **Cancel** may wait for the current download step. Use **Verify**, **Repair** or **Update** for managed installations. **Uninstall** deactivates the selected components and retains the program files, models, outputs and credentials. **Undo last change in folder** restores the previous selections for both components. External programs stay under their original installer. The XPI updater does not run these actions.
+
+## Install from source
 
 The tested configuration uses Windows 11 x64, Zotero 10.0.11, Python 3.12, a CUDA 13 compatible NVIDIA driver, and an RTX 5090. The installer targets Windows NVIDIA hardware. It requires [uv](https://docs.astral.sh/uv/getting-started/installation/). Allow disk space for PyTorch, the model weights, and parsed papers.
 
@@ -37,7 +46,7 @@ The tested configuration uses Windows 11 x64, Zotero 10.0.11, Python 3.12, a CUD
 
 If you are on 1.7.0 or earlier, install [zotero-mineru.xpi](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) once. Those builds do not know the GitHub update address. From 1.8.0 onward, Zotero checks the [update feed](https://raw.githubusercontent.com/linyang78/zotero-mineru/main/updates.json) and verifies the SHA-256 digest of the versioned GitHub Release asset. Enable **Update Plugins Automatically** in the plugin manager or use **Check for Updates** to check manually. This updates the XPI only. The Python service, models, GPU settings, CLI and desktop app are managed separately.
 
-For maintainers, bump the version in `zotero/manifest.json`, run `python zotero/build.py --release`, test the package, and upload `dist/zotero-mineru.xpi` to the matching `vX.Y.Z` release. Publish the matching `updates.json` on the default branch. Never replace an existing version's asset in place.
+For maintainers, bump the version in `zotero/manifest.json`, run `python zotero/build.py --release`, test both packages, and upload `dist/zotero-mineru.xpi` and `dist/zotero-mineru-windows.zip` to the matching `vX.Y.Z` release. Verify both downloads before publishing `updates.json` on the default branch. Never replace an existing version's asset in place.
 
 ### Optional Gemini Notebook integration
 

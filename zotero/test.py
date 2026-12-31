@@ -9,6 +9,7 @@ from tempfile import mkdtemp
 from zipfile import ZipFile
 
 from build import HERE, build
+from headless import run_headless
 
 
 def new_workspace():
@@ -19,8 +20,7 @@ def new_workspace():
     return root
 
 
-def launch(root, config, harness, *, timeout=120, visible=False, instrument=None):
-    exe = Path(os.environ["ProgramFiles"]) / "Zotero" / "zotero.exe"
+def prepare_profile(root, extra_prefs=None):
     profile = root / "profile"
     extensions = profile / "extensions"
     extensions.mkdir(parents=True)
@@ -46,10 +46,22 @@ def launch(root, config, harness, *, timeout=120, visible=False, instrument=None
         "extensions.zotero.useDataDir": True,
         "extensions.zotero.dataDir": str(data),
         "app.update.auto": False,
+        "app.update.enabled": False,
+        "network.captive-portal-service.enabled": False,
+        "network.connectivity-service.enabled": False,
+        "extensions.getAddons.cache.enabled": False,
+        "extensions.systemAddon.update.enabled": False,
     }
+    prefs.update(extra_prefs or {})
     (profile / "user.js").write_text(
         "".join(f'user_pref("{k}", {json.dumps(v)});\n' for k, v in prefs.items())
     )
+    return profile, data, extensions
+
+
+def launch(root, config, harness, *, timeout=120, visible=False, instrument=None):
+    exe = Path(os.environ["ProgramFiles"]) / "Zotero" / "zotero.exe"
+    profile, data, extensions = prepare_profile(root)
     config.update(root=str(root), data=str(data))
     bundle = root / "production.xpi"
     build(bundle)
@@ -60,25 +72,19 @@ def launch(root, config, harness, *, timeout=120, visible=False, instrument=None
         script = zipin.read("bootstrap.js").decode()
     if instrument:
         script = instrument(script)
+    if not visible:
+        harness = """if (!Components.classes["@mozilla.org/gfx/info;1"]
+            .getService(Components.interfaces.nsIGfxInfo).isHeadless) throw new Error("Expected headless Zotero");
+        """ + harness
     with ZipFile(extensions / (plugin_id + ".xpi"), "w") as archive:
         archive.writestr("manifest.json", manifest)
         archive.writestr("preferences.xhtml", preferences)
         archive.writestr("bootstrap.js", script + "\nconst fixture = " + json.dumps(config) + ";\n" + harness)
-    info = subprocess.STARTUPINFO()
-    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    info.wShowWindow = 1 if visible else subprocess.SW_HIDE
-    with open(os.devnull if config.get("readNotebooks") or config.get("live") else root / "debug.log", "w") as log:
-        proc = subprocess.Popen(
-            [exe, "-wait-for-browser", "-no-remote", "-profile", profile, "-datadir", data, "-ZoteroDebugText"],
-            startupinfo=info, stdout=log, stderr=subprocess.STDOUT,
-            env={**os.environ, "TEMP": str(root), "TMP": str(root)}
-        )
-        try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            proc.wait(timeout=10)
-            raise
+    if not visible:
+        return run_headless(exe, root, timeout, real_home=bool(config.get("readNotebooks") or config.get("live")))
+    subprocess.run([exe, "-wait-for-browser", "-no-remote", "-profile", profile, "-datadir", data],
+                   timeout=timeout, check=True, env={**os.environ, "TEMP": str(root), "TMP": str(root)})
+
 
 def test_zotero(pdf=None):
     root = new_workspace()

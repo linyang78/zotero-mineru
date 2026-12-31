@@ -13,6 +13,7 @@
     #mu-prefs [data-error="true"] { color: light-dark(#ac2820, #ffb2ac); }
     #mu-prefs .primary { color: white; background: #145eac; border: 1px solid #145eac; }
     #mu-prefs button:disabled { opacity: .6; }
+    #mu-preview, #mu-progress { white-space: pre-line; overflow-wrap: anywhere; }
   </style>
   <div class="row">
     <label for="mu-language" data-en="Language">语言</label>
@@ -22,9 +23,48 @@
       <option value="zh-CN" lang="zh-CN">简体中文</option>
     </select>
   </div>
+  <section id="mu-components">
+    <h2 data-en="Components for Windows">Windows 组件管理</h2>
+    <div class="row">
+      <label for="mu-plan" data-en="Components">组件方案</label>
+      <select id="mu-plan">
+        <option value="local" data-en="Local (NVIDIA GPU + CAJ)">本地版（NVIDIA 显卡 + CAJ）</option>
+        <option value="full" data-en="Local + Gemini Notebook CLI">完整版（本地版 + Gemini Notebook CLI）</option>
+        <option value="notebook" data-en="Gemini Notebook CLI only">仅 Gemini Notebook CLI</option>
+      </select>
+      <label for="mu-source" data-en="Models">模型来源</label>
+      <select id="mu-source">
+        <option value="huggingface" data-en="Hugging Face (direct)">Hugging Face 直连</option>
+        <option value="modelscope">ModelScope</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="mu-root" data-en="Install folder">安装目录</label>
+      <input id="mu-root" class="grow" autocomplete="off" spellcheck="false"/>
+      <button id="mu-folder" data-en="Browse…">选择目录…</button>
+    </div>
+    <div class="row">
+      <label for="mu-action" data-en="Action">操作</label>
+      <select id="mu-action">
+        <option value="install" data-en="Install missing components">安装缺失组件</option>
+        <option value="verify" data-en="Verify">验证</option>
+        <option value="repair" data-en="Repair">修复</option>
+        <option value="update" data-en="Update">更新</option>
+        <option value="uninstall" data-en="Uninstall (keep files)">卸载（保留文件）</option>
+        <option value="rollback" data-en="Undo last change in folder">回退该目录上次变更</option>
+      </select>
+      <button id="mu-detect" data-en="Check and Preview">检测并预览</button>
+      <button class="primary" id="mu-confirm" disabled="disabled" data-en="Confirm Plan">确认执行</button>
+      <button id="mu-cancel" disabled="disabled" data-en="Cancel">取消</button>
+    </div>
+    <p data-en="Preview reads local information only. Check the plan before downloading. External installations and your documents are kept.">预览仅读取本机信息，确认后才会下载。外部安装与文档都会保留。</p>
+    <p id="mu-preview" aria-live="polite" data-en="Not checked yet">未检测</p>
+    <p id="mu-progress" role="status"></p>
+  </section>
   <section>
     <h2 data-en="Local MinerU">MinerU 本地识别</h2>
     <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh" data-en="Check Service">检查服务</button>
+      <button id="mu-start" disabled="disabled" data-en="Start Managed Service">启动托管服务</button>
       <label for="mu-tier" data-en="Default quality">默认精度</label>
       <select id="mu-tier"><option value="advanced" data-en="Advanced">高精度 Advanced</option><option value="standard" data-en="Standard">均衡 Standard</option></select>
     </div>
@@ -60,5 +100,14 @@
     <div class="row"><button id="mu-save" data-en="Save Settings">保存设置</button><button id="mu-login" data-en="Sign in to Google">登录 Google 账号</button>
       <button id="mu-check" class="primary" data-en="Test Connection">测试连接</button><button id="mu-help" data-en="CLI Project and Setup">CLI 项目与安装说明</button></div>
     <p id="mu-result" role="status" data-en="Testing the connection only reads your list of notebooks. It does not upload files.">测试连接仅读取笔记本列表，不会提交文件。</p>
+  </section>
+  <section>
+    <h2>Agentero</h2>
+    <p data-en="Optional for managed local installs. Quit Agentero first. This changes parser settings only. Backups contain private information.">托管本地版可选。请先退出 Agentero。仅调整解析设置，备份包含私密信息。</p>
+    <div class="row">
+      <button id="mu-agentero-apply" data-en="Back up and use local service…">备份并切换到本机服务…</button>
+      <button id="mu-agentero-restore" data-en="Restore previous settings…">恢复上次切换前的设置…</button>
+    </div>
+    <p id="mu-agentero" role="status"></p>
   </section>
 </div>

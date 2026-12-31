@@ -47,6 +47,7 @@ async function initPreferences(root) {
     save('language', language.value);
     const autoPath = field('path').placeholder;
     localize(root);
+    resetComponents();
     if (autoPath.toLowerCase().endsWith('nlm.exe')) field('path').placeholder = autoPath;
     show('result', field('result').textContent);
     show('cloud', '');
@@ -83,6 +84,12 @@ async function initPreferences(root) {
       : info.cloud.configured ? tr('Token 已配置，首次请求时验证有效性。', 'Token configured. The first API request will verify it.') : tr('尚未配置 Token。', 'No API token configured.'));
   }
   bind('refresh', 'health', refresh);
+  bind('start', 'health', async () => {
+    await startManagedService();
+    show('health', tr('已请求启动服务，稍后可点击“检查服务”。', 'Startup requested. Check the service again shortly.'));
+    await Zotero.Promise.delay(2000);
+    await refresh(true);
+  });
   bind('apply', 'health', async () => {
     const idle = field('idle').valueAsNumber, reserve = field('reserve').valueAsNumber;
     if (!Number.isInteger(idle) || idle < 30 || idle > 3600 || !Number.isInteger(reserve)
@@ -120,11 +127,13 @@ async function initPreferences(root) {
     picker.appendFilter('Gemini Notebook CLI', 'nlm.exe');
     if (await picker.show() === picker.returnOK) {
       field('path').value = notebookOptions(picker.file, '').path;
+      resetComponents();
       show('result', tr('已选择程序，请保存设置。', 'Executable selected. Save your settings.'));
     }
   });
   bind('auto', 'result', async () => {
     field('path').value = '';
+    resetComponents();
     field('path').placeholder = await findCLI('');
     show('result', tr('已检测到 CLI，请保存设置。', 'CLI detected. Save your settings.'));
   });
@@ -146,6 +155,8 @@ async function initPreferences(root) {
   }
   bind('login', 'result', () => connect(true));
   bind('check', 'result', () => connect(false));
+  const resetComponents = initComponents(root, field, bind, show, save);
+  initAgentero(root, field, bind, show);
   if (!field('path').value) findCLI('').then(path => { field('path').placeholder = path; }).catch(() => {});
   try { await refresh(); }
   catch (e) { show('health', e.message, true); }

@@ -6,9 +6,16 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 
 ## 首次使用与设置
 
-先在 Windows 上[部署本机服务](#从源码部署)，然后安装 [1.8.0 或更新的 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。仅使用已存在的 Markdown 或 PDF 上传至 Gemini Notebook 时，可以只安装插件和 CLI。
+在 Windows x64 上用 **工具 → 插件 → 齿轮 → 从文件安装插件** 安装[最新版 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。从 1.9.0 起可直接在 Zotero 中部署，也可以[从源码部署](#从源码部署)。
 
 在 Zotero 中打开 **编辑 → 设置 → MinerU**，也可以点击 **工具 → MinerU 与 Gemini Notebook 设置…** 直接进入同一页。
+
+1. 在 **Windows 组件管理** 选择长期保留的本机目录。NVIDIA 显卡用户可选本地版（含 CAJ）或完整版（另含 Gemini Notebook CLI）。只上传已有 Markdown 或 PDF 可单装 CLI，无需显卡。本地版预计需 20 GiB，CLI 约 1 GiB，另请为下载、结果和旧版留出空间。
+2. 点 **检测并预览**，查看版本、来源、目标和已有程序。检测不下载。点 **确认执行** 后，插件按内置 SHA-256 校验对应版本的 Windows 安装包，再运行 PowerShell 安装器。无需预装 Git、Python 或 uv。
+3. 模型默认从 Hugging Face 直连下载，可手动选择 ModelScope 重试。取消可能要等当前下载步骤结束。重新执行计划会复用校验通过的文件，未完成的模型可续传。
+4. 新部署后点 **启动托管服务**，再点 **检查服务**。CLI 需要自行点击 **登录 Google 账号**。Agentero 可单独选择，需先退出应用。切换前会备份，恢复时会一并还原备份中的其他偏好。
+
+托管组件可验证、修复和更新。**卸载（保留文件）** 仅停用所选组件，保留程序、模型、结果与凭据。**回退该目录上次变更** 会同时恢复服务和 CLI 的上一次登记。外部安装仍用原工具管理。插件自动更新不会触发组件操作。
 
 从 1.8.0 起，在页面顶部的 **语言** 中选择跟随 Zotero、简体中文或 English。独立桌面窗口可在右上角单独切换语言。扩展内部 ID 保持不变，直接安装新版可保留旧配置和已有附件。
 
@@ -114,7 +121,7 @@ Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确�
 ```
 
 - 脚本创建 Python 3.12 独立环境，安装 MinerU 4.5.6、PyTorch 2.12.1+cu130 和 LMDeploy 0.18.0。TurboMind 的 Windows 二进制还需要 CUDA 12 运行库，已在项目环境内单独加载。不会切换系统 CUDA。
-- 模型下载子进程禁用代理，使用 Hugging Face 的 [VLM 原始权重](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) 和 [Torch 小模型](https://huggingface.co/opendatalab/MinerU-4.5_models_torch)，完成后调用官方校验。Standard 和 Advanced 共用权重。下载中断后可运行 `.\.venv\Scripts\python.exe download.py` 补齐。参见[上游档位说明](https://opendatalab.github.io/MinerU/zh/usage/tiers/)。
+- 模型下载进程直连 Hugging Face 的 [VLM 原始权重](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) 和 [Torch 小模型](https://huggingface.co/opendatalab/MinerU-4.5_models_torch)，校验各文件摘要后调用官方校验。Standard 和 Advanced 共用权重。中断后可运行 `.\.venv\Scripts\python.exe download.py` 补齐。参见[上游档位说明](https://opendatalab.github.io/MinerU/zh/usage/tiers/)。
 - 在 Zotero 的 **工具 → 插件 → 齿轮 → 从文件安装插件** 中选 `dist/zotero-mineru.xpi`。如只需打包，运行 `python zotero/build.py`。
 - 服务只绑定 127.0.0.1。除健康检查外需要用户主目录下的 `.mineru-local/token`。不要上传令牌、Agentero 配置备份、.work、.local、模型及识别结果。使用的上游依赖与模型各自遵循原许可。
 

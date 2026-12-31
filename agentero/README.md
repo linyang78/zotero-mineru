@@ -11,6 +11,8 @@
 .\.venv\Scripts\python.exe agentero\configure.py --apply
 ```
 
+如需恢复，请先退出 Agentero，再执行 ` .\.venv\Scripts\python.exe agentero\configure.py --restore`。命令先把当前设置备份到 `settings.pre-restore-*.json`，再还原最近的 `settings.pre-mineru-*.json`，包括备份时的其他偏好。恢复不需要连接识别服务。
+
 脚本检查本机令牌和服务，在 Agentero 配置目录内备份 `settings.json`，再切换正文和版面引擎、关闭这两项云端故障转移、设解析请求并发数为 2。单卡推理由服务排队。配置和备份包含密钥，请勿分享。若需要回退，先退出 Agentero，保留最新配置副本，再将对应的 `settings.pre-mineru-*.json` 还原为 `settings.json`。这会回退备份后的其他设置。
 
 重开 Agentero，在 **设置 → 版面解析** 确认「解析方式」「正文解析引擎」均为 MinerU。手动配置时，在 MinerU 卡片填写 Base URL `http://127.0.0.1:18765/agentero`，API Key 使用 `%USERPROFILE%\.mineru-local\token` 中的本机令牌，在「高级」内打开「自建 API」，保存并检查可用性。请勿将本机令牌填入云服务地址。

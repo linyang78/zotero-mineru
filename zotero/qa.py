@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
-from build import HERE
+from build import HERE, windows_bundle
 from test import launch, new_workspace
 
 
@@ -48,6 +48,12 @@ class SyntheticHTTP(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/installer":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(windows_bundle() if self.server.valid else b"invalid")
+            self.server.valid = True
+            return
         if self.path == "/disconnect":
             self.close_connection = True
             return
@@ -78,6 +84,7 @@ class SyntheticHTTP(BaseHTTPRequestHandler):
 
 def instrument_transport(script, url):
     # Only the disposable XPI gets a loopback URL, a fake home, short timer and offline CLI.
+    script = re.sub(r"const COMPONENT_URL = '[^']+';", f"const COMPONENT_URL = '{url}/installer';", script)
     changes = {
         "'http://127.0.0.1:18765'": json.dumps(url),
         "PathUtils.join(home, '.mineru-local', 'token')": "PathUtils.join(fixture.root, 'token')",
@@ -117,6 +124,7 @@ def run(mode):
             raise SystemExit("Missing local nlm Python, transport checks unavailable.")
         with ThreadingHTTPServer(("127.0.0.1", 0), SyntheticHTTP) as server:
             server.followed = False
+            server.valid = False
             config.update(localURL=f"http://127.0.0.1:{server.server_port}", python=str(python),
                           missing=str(root / "missing.exe"), fake=str(HERE / "qa_nlm.py"))
             threading.Thread(target=server.serve_forever, daemon=True).start()

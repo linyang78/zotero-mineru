@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from agentero.configure import BASE, configure
+from agentero.configure import BASE, configure, restore
 from server import create_app
 from tests.local_jobs import LocalJobs
 
@@ -145,3 +145,13 @@ class AgenteroTest(unittest.TestCase):
             card = layout["providerConfigs"]["mineru"]
             self.assertTrue(card["selfHosted"])
             self.assertEqual((card["baseUrl"], card["apiKey"]), (BASE, "new"))
+            changed = path.read_bytes()
+            restore(path)
+            restore(path)
+            self.assertEqual(path.read_bytes(), original)
+            safety, = path.parent.glob("settings.pre-restore-*.json")
+            self.assertEqual(safety.read_bytes(), changed)
+            backup.write_bytes(b"[]")
+            with self.assertRaises(ValueError):
+                restore(path)
+            self.assertEqual(path.read_bytes(), original)

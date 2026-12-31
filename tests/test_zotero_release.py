@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from zotero.build import HERE, REPO, XPI, build, update_manifest
+from zotero.build import HERE, REPO, WINDOWS, XPI, build, update_manifest, windows_bundle
 
 
 class ReleaseTest(unittest.TestCase):
@@ -20,6 +20,16 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIsNone(archive.testzip())
                 self.assertEqual(set(archive.namelist()), {"bootstrap.js", "manifest.json", "preferences.xhtml"})
                 manifest = json.loads(archive.read("manifest.json"))
+                script = archive.read("bootstrap.js").decode()
+            installer = Path(folder) / WINDOWS.name
+            installer.write_bytes(windows_bundle())
+            self.assertIn(f"{REPO}/releases/download/v{manifest['version']}/{WINDOWS.name}", script)
+            self.assertIn(hashlib.sha256(installer.read_bytes()).hexdigest(), script)
+            with ZipFile(installer) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertIn("components.ps1", archive.namelist())
+                self.assertEqual(json.loads(archive.read("zotero/manifest.json")), manifest)
+                self.assertFalse(any(name.startswith(".") or ".." in name for name in archive.namelist()))
             app = manifest["applications"]["zotero"]
             self.assertEqual(app["id"], "mineru-local@local.zotero")
             self.assertEqual(app["update_url"], "https://raw.githubusercontent.com/linyang78/zotero-mineru/main/updates.json")

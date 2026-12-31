@@ -21,6 +21,10 @@ The Gemini Notebook features depend on the community CLI maintained by **Jacob B
 | [rwv / caj2pdf-rust](https://github.com/rwv/caj2pdf-rust) | [Windows converter v0.8.1](https://github.com/rwv/caj2pdf-rust/releases/tag/v0.8.1) · 本地 CAJ 转换 | MIT, plus bundled font and component notices · 另见字体和组件许可 |
 | [poco-ai / Agentero](https://github.com/poco-ai/Agentero) | Optional compatibility bridge for the self-hosted MinerU protocol · 可选的自建解析接口适配 | MIT |
 | [astral-sh / uv](https://github.com/astral-sh/uv) | Python environment and package installation · 环境与依赖安装 | Apache-2.0 or MIT |
+| [Python standalone builds](https://github.com/astral-sh/python-build-standalone) | CPython for managed Windows environments via uv · uv 托管环境的 Python 运行时 | [Licensing](https://gregoryszorc.com/docs/python-build-standalone/main/running.html) |
+| [ModelScope](https://www.modelscope.cn/) | Optional model download source · 可选的模型下载来源 | Model card and platform terms · 模型卡与平台条款 |
+
+The Windows installer uses [GPU package hashes](gpu.lock), [CLI package hashes](notebook.lock) and [model file hashes](models.sha256). It fetches the packages separately. Windows 安装器按清单核验 GPU 依赖、CLI 依赖和模型，不在 XPI 或安装包中分发这些第三方文件。
 
 See [requirements.txt](requirements.txt) for the pinned inference stack. Packages and model weights are obtained separately during setup. Upstream licensing terms apply to the respective components. Mentioning a project does not imply affiliation or endorsement.
 

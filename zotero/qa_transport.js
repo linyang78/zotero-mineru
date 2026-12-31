@@ -57,4 +57,11 @@ async function qaTransport(window, root, check) {
     'C08', '普通文件错误可继续，隐藏 CLI 诊断');
   const large = await nlm(['large']);
   check(large[0] === '电机'.repeat(50000), 'C09', '并行读取大体积标准输出与错误流，UTF-8 无截断');
+  const plan = { root: PathUtils.join(root, '测试 组件'), plan: 'notebook', action: 'verify', source: 'huggingface' };
+  const verify = () => runComponentAction(plan, () => {});
+  const corrupt = await error(verify());
+  check(corrupt.message.includes('SHA-256') && !await IOUtils.exists(plan.root),
+    'W01', '损坏的安装包在执行前拦截');
+  const result = await verify();
+  check(result.done && !result.ok, 'W02', '验证通过的安装程序在隔离目录执行并报告 CLI 缺失');
 }
