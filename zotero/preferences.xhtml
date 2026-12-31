@@ -13,7 +13,9 @@
     #mu-prefs [data-error="true"] { color: light-dark(#ac2820, #ffb2ac); }
     #mu-prefs .primary { color: white; background: #145eac; border: 1px solid #145eac; }
     #mu-prefs button:disabled { opacity: .6; }
-    #mu-preview, #mu-progress { white-space: pre-line; overflow-wrap: anywhere; }
+    #mu-preview, #mu-progress, #mu-capabilities, #mu-diagnostics { white-space: pre-line; overflow-wrap: anywhere; }
+    #mu-prefs #mu-service-details { padding: 8px 12px; border-inline-start: 3px solid #397bb9; background: color-mix(in srgb, CanvasText 5%, transparent); }
+    #mu-service-details summary { cursor: pointer; }
   </style>
   <div class="row">
     <label for="mu-language" data-en="Language">语言</label>
@@ -77,6 +79,19 @@
       <button id="mu-repair" disabled="disabled" data-en="Preview Service Repair">预览服务修复</button>
     </div>
     <p id="mu-health" role="status" data-en="Checking the local service…">正在检查本机服务…</p>
+    <div id="mu-service-details">
+      <p data-en="The workspace, quality checks and export work offline with existing results. XPI updates leave the service unchanged.">已有结果可离线对照、检查和导出。更新 XPI 不会更新服务。</p>
+      <p id="mu-capabilities"></p>
+      <p id="mu-upgrade"></p>
+      <details>
+        <summary data-en="Redacted diagnostics from the last service check">最近一次服务检查的脱敏诊断</summary>
+        <pre id="mu-diagnostics"></pre>
+        <div class="row">
+          <button id="mu-copy-diagnostics" disabled="disabled" data-en="Copy Redacted Diagnostics">复制脱敏诊断</button>
+          <span id="mu-copy-status" role="status"></span>
+        </div>
+      </details>
+    </div>
     <div class="row">
       <label for="mu-tier" data-en="Default quality">默认精度</label>
       <select id="mu-tier"><option value="advanced" data-en="Advanced">高精度 Advanced</option><option value="standard" data-en="Standard">均衡 Standard</option></select>

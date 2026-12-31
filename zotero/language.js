@@ -28,6 +28,7 @@ function localize(root) {
 
 // The local service returns Chinese status strings. Preserve unknown provider diagnostics.
 const serviceEnglish = {
+  '此任务的记录损坏，已阻止重复提交。请先核对任务记录。': 'This job record is damaged. Check the job history before submitting again.',
   '请明确确认云端页码范围。': 'Confirm the cloud page range explicitly.',
   '无法读取选定页面。': 'Cannot read the selected pages.',
   '请选择本机 PDF 或 CAJ。': 'Choose a local PDF or CAJ.',

@@ -39,6 +39,7 @@ def system_language():
 
 # Stable replies from the command-line client and the Windows service.
 EN = {
+    "此任务的记录损坏，已阻止重复提交。请先核对任务记录。": "This job record is damaged. Check the job history before submitting again.",
     "正在校准": "Calibrating",
     "正在校准 GPU": "Calibrating the GPU",
     "正在校准 GPU，请完成或取消校准后再操作。": "Finish or cancel calibration first.",

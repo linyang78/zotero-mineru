@@ -12,6 +12,8 @@ Version 1.13.0 checks the active profile with `nlm login --check` and uses `note
 
 ## Processing and integrations · 文档处理与集成
 
+The 2.0.1 recovery and diagnostic changes use the existing Windows PowerShell, Python SQLite and Zotero APIs. No new runtime dependency or license is required. 2.0.1 的恢复与诊断改动沿用原有依赖及许可。
+
 The XPI includes the [KaTeX 0.19.6](https://www.npmjs.com/package/katex/v/0.19.6) JavaScript distribution for local MathML generation. The [MIT notice](zotero/vendor/KATEX-LICENSE.txt) is also embedded in the XPI. The PDF pane uses the copy of [PDF.js](https://github.com/mozilla/pdf.js) supplied by Zotero. 插件内置 KaTeX 0.19.6 的 JavaScript 与 MIT 许可，使用 Zotero 自带的 PDF.js 显示原页。排版不依赖外部网站或在线字体。
 
 | Project / 项目 | Role / 用途 | Upstream terms / 上游许可 |

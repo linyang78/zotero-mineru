@@ -169,6 +169,90 @@ async function qaIdleExit(get, check, waitFor) {
   }
 }
 
+async function qaDiagnostics(get, check, waitFor) {
+  const original = { request, copy:Zotero.Utilities.Internal.copyTextToClipboard, language:setting('language'),
+    service:setting('service'), serviceRoot:setting('serviceRoot') };
+  const secret = 'DIAGNOSTIC_PRIVATE';
+  const info = {
+    status:'ok', engine:'lmdeploy', gpu:secret, install_id:secret, error:secret, path:'C:\\' + secret,
+    title:secret, token:secret, queue:{ preparing:1, queued:2, running:3, title:secret },
+    scheduler:{ server_version:'1.8.0', paused:false, mode:secret, reason:secret, reserve_mib:5120, idle_seconds:300 },
+    cloud:{ model:'vlm', configured:true, token_setup:true, token:secret }
+  };
+  let copied = '', calls = 0;
+  const copy = text => { copied = text; };
+  async function refresh() {
+    get('refresh').click();
+    await waitFor(() => !get('refresh').disabled && !get('copy-diagnostics').disabled, 'diagnostics');
+  }
+  try {
+    request = async (route,...args) => {
+      if (route !== '/health' || args.length) throw new Error('Unexpected diagnostic request');
+      calls++;
+      return info;
+    };
+    Zotero.Utilities.Internal.copyTextToClipboard = copy;
+    if (Zotero.Utilities.Internal.copyTextToClipboard !== copy) throw new Error('Clipboard mock inactive');
+    await refresh();
+    const features = get('capabilities').textContent;
+    const upgrade = get('upgrade').textContent;
+    check(['本地识别','官方云端识别','1.10.0','1.12.0','1.15.0'].every(v => features.includes(v))
+      && ['stop.cmd','setup.ps1','start.cmd'].every(v => upgrade.includes(v)) && !upgrade.includes('托管'),
+      'DX01', '1.8.0 显示可用功能和新接口门槛，外部源码使用原渠道更新');
+    const safe = get('diagnostics').textContent;
+    get('diagnostics').textContent = secret;
+    get('token').value = get('profile').value = secret;
+    get('copy-diagnostics').click();
+    check(copied === safe && !copied.includes(secret) && !copied.includes('C:\\') && copied.includes('1 / 2 / 3')
+      && copied.includes('1.8.0') && copied.includes(COMPONENT_VERSION) && calls === 1,
+      'DX02', '只复制最近检查的白名单值，排除敏感响应、界面字段和篡改后的 DOM');
+    Zotero.Prefs.set('mineruLocal.language','en');
+    await refresh();
+    get('copy-diagnostics').click();
+    check(copied.includes('Service online 1.8.0') && copied.includes('Local parsing') &&
+      copied.includes('Task Center ≥ 1.12.0') && copied.includes('Page parsing ≥ 1.15.0') &&
+      get('upgrade').textContent.includes('source install') && !copied.includes(secret),
+      'DX03', '英文兼容性指引与脱敏摘要');
+    Object.assign(info, { api_version:1, service_idle_seconds:0, clients:0 });
+    info.scheduler.server_version = '1.12.0';
+    const service = PathUtils.join(fixture.root,'diagnostic-service');
+    await IOUtils.makeDirectory(PathUtils.join(service,'.local'), { createAncestors:true });
+    await IOUtils.writeUTF8(PathUtils.join(service,'.local','installation-id'), info.install_id);
+    Zotero.Prefs.set('mineruLocal.service',service);
+    Zotero.Prefs.set('mineruLocal.serviceRoot',fixture.root);
+    await refresh();
+    get('copy-diagnostics').click();
+    check(copied.includes('Task Center') && !copied.includes('Task Center ≥') && copied.includes('Page parsing ≥')
+      && !copied.includes(secret) && get('upgrade').textContent.includes('Managed install'),
+      'DX04', '已验证托管服务在 1.12.0 仅提示缺少局部识别');
+    info.scheduler.server_version = '1.15.0';
+    Object.assign(info, { engine:'cloud', edition:'cloud', caj:true });
+    await refresh();
+    get('copy-diagnostics').click();
+    check(!copied.includes('Local parsing') && copied.includes('CAJ') && copied.includes('Page parsing') &&
+      !get('upgrade').textContent, 'DX05', '兼容轻量版无多余升级提示');
+    const bad = serviceSummary({ ...info, scheduler:{ server_version:'1.8.0\n' + secret, paused:secret },
+      queue:{ preparing:-1, queued:secret, running:1.5 } }).diagnostics;
+    check(!bad.includes(secret) && !bad.includes('1.8.0') && bad.includes('— / — / —'),
+      'DX06', '不转发未知版本后缀和非法队列值');
+    info.api_version = 99;
+    await refresh();
+    get('copy-diagnostics').click();
+    check(copied.includes('not verified') && !copied.includes('1.15.0'), 'DX07', '服务校验失败不沿用先前的诊断数据');
+    request = async () => { throw new OfflineError(secret); };
+    await refresh();
+    get('copy-diagnostics').click();
+    check(copied.includes('offline') && !copied.includes(secret) && !copied.includes('1.15.0'), 'DX08', '服务离线可诊断且不复制异常详情');
+  }
+  finally {
+    request = original.request;
+    Zotero.Utilities.Internal.copyTextToClipboard = original.copy;
+    for (const key of ['language','service','serviceRoot']) Zotero.Prefs.set('mineruLocal.' + key, original[key]);
+    get('token').value = get('profile').value = '';
+    await refresh();
+  }
+}
+
 async function qaSettings(window, check) {
   async function waitFor(test, label) {
     for (let n=0;n<220;n++) {
@@ -196,6 +280,7 @@ async function qaSettings(window, check) {
       'S03', '直接进入设置并从回环服务读取当前参数');
     await qaComponents(get, w, check, waitFor);
     await qaIdleExit(get, check, waitFor);
+    await qaDiagnostics(get, check, waitFor);
     get('tier').value = 'standard';
     get('tier').dispatchEvent(new w.Event('change'));
     const echo = await request('/echo','local-test','C:/synthetic.pdf');

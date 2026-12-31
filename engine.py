@@ -167,7 +167,8 @@ class Jobs:
 
     def _snapshot(self, state, positions=None):
         result = {k:v for k,v in state.items() if not k.startswith("_")}
-        available = bool(state.get("path") and not state.get("review_required"))
+        available = bool(state.get("path") and not state.get("review_required")
+                         and not (self.store and state["id"] in self.store.damaged))
         result.update(can_retry=state["status"]=="error" and (available or bool(state.get("poll_only"))),
                       can_force=state["status"]=="done" and available)
         result.setdefault("review_required", False)
@@ -259,7 +260,8 @@ class Jobs:
             return self._snapshot(prev)
         if prev and provider == "cloud" and (prev.get("review_required") or prev.get("poll_only")):
             return self._snapshot(prev)
-        if force:
+        damaged = self.store and job_id in self.store.damaged
+        if force and not damaged:
             return None
         remote = (dest / "cloud.json").is_file()
         names = ("paper.md", "cloud.json") if remote else ("paper.md", "middle_json.json", "structured_content.json")
@@ -273,8 +275,12 @@ class Jobs:
             if prev and prev["status"] == "done":
                 state.update({k: prev[k] for k in ("pages", "seconds") if k in prev})
             self.jobs[job_id] = state
-            self.record(state)
+            if not damaged:
+                self.record(state)
             return self._snapshot(state)
+        if damaged:
+            # The unreadable row may be the only receipt for a paid upload.
+            raise ValueError("此任务的记录损坏，已阻止重复提交。请先核对任务记录。")
 
     def submit(self, path: Path, tier: Tier = "advanced", priority: Priority = "normal", *, provider="local", page_range=None):
         if provider not in ("local", "cloud"):

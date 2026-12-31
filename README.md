@@ -31,6 +31,18 @@ In Zotero for Windows, open **Edit → Settings → MinerU** or **Tools → Mine
 
 If the pane is missing, check that **Zotero MinerU 1.8.0** or later is enabled in the plugin manager. A MinerU API token is only needed for cloud recognition.
 
+### Check compatibility and diagnose a problem
+
+In 2.0.1, **Check Service** lists what the running service supports and shows the minimum version for unavailable features. Older services can still parse files. Idle exit requires 1.10.0, Task Center requires 1.12.0 and page processing requires 1.15.0. A plugin update alone does not upgrade a service installed from source.
+
+Expand **Redacted diagnostics from the last service check** to review the summary. **Copy Redacted Diagnostics** copies versions, supported features, scheduler state and queue counts to your clipboard. It omits filenames, paths, account details, tokens and raw errors. Nothing is sent automatically.
+
+If a rollback record is incomplete, the Windows installer keeps the active installation. Close competing installers and retry after a file lock clears. If the active Python launcher is damaged, choose **Repair** or restore a known good version. Both operations still verify ownership and refuse to stop a busy service. An interrupted repair can leave an inactive copy on disk.
+
+If an individual job record is unreadable, the service keeps it and continues recovering valid jobs. An intact cached result can still be read. New submissions for the damaged record are blocked to avoid duplicate charges. File-level SQLite corruption requires separate recovery.
+
+If a Markdown save fails, reopen the document to check the last successful save and its undo record. Preserve any private `mineru-undo-*.json.pending` file until recovery is complete.
+
 ### Service startup and updates
 
 Since 1.10.0, the first parse starts a managed service on demand. Opening Zotero only checks availability. The first local job loads the models. Source installations can still use `start.cmd`. If another application owns port 18765 or the installation does not match, check the running service before retrying. A failed upload is never automatically resubmitted.

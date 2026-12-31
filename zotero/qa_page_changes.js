@@ -61,6 +61,14 @@ async function qaPageChanges(window, root, check) {
     const edited = await reviewDocument([md]);
     check(edited.mapped && edited.text === 'First\n\nManual edit\n\n' + texts[2] && edited.canUndo,
       'M10', '手工保存只修改选定页，重开仍可撤销');
+    const write = writeReview;
+    try {
+      writeReview = async () => { throw new Error('Simulated disk failure'); };
+      check(await fail(saveManualPage(edited, 2, 'Second edit')), 'M15', '磁盘写入失败会报告错误');
+    }
+    finally { writeReview = write; }
+    const reopened = await reviewDocument([md]);
+    check(reopened.text === edited.text && reopened.canUndo, 'M16', '再次保存失败后仍能撤销上一次成功保存');
     await undoPageChange(edited);
     check((await reviewDocument([md])).text === merged.text, 'M11', '恢复手工修改前的页界与内容');
     await IOUtils.writeUTF8(path, 'manual conflict');
@@ -73,7 +81,10 @@ async function qaPageChanges(window, root, check) {
     const changed = await reviewDocument([source]);
     check(!changed.mapped && changed.text === 'legacy edited' && changed.canUndo && !await IOUtils.exists(reviewMap(path)),
       'M13','整篇编辑不生成虚构页界');
-    await undoPageChange(changed);
+    await IOUtils.move(reviewUndoFile(md), reviewUndoFile(md) + '.pending');
+    const recovered = await reviewDocument([source]);
+    check(recovered.canUndo, 'M17', '文件已写回但撤销记录尚未改名，重开后可恢复');
+    await undoPageChange(recovered);
     check(await IOUtils.readUTF8(path) === 'manual conflict', 'M14', '旧缓存可撤销');
     await IOUtils.writeUTF8(pdf,'source replaced');
     check(!(await reviewDocument([source])).mapped && await fail(reparsePages(merged,1,1,'local')),

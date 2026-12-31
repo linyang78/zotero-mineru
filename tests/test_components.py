@@ -175,18 +175,114 @@ class Components(unittest.TestCase):
         self.state = self.root.parent / "state.json"
         self.base = self.root / "ZoteroMinerU"
         self.script = download.ROOT / "components.ps1"
+        self.ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        self.env = dict(os.environ, UV_OFFLINE="1")
+        for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+            self.env[name] = temporary.name
 
     def install(self, action, *extra, success=False, plan="notebook"):
         result = subprocess.run([
-            "powershell.exe", "-NonInteractive", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            self.ps, "-NonInteractive", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", self.script, "-Root", self.root, "-Action", action, "-State", self.state,
             "-Plan", plan, *extra,
-        ], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
+        ], env=self.env, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
         self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
         state = json.loads(self.state.read_bytes())
         self.assertTrue(state["done"])
         self.assertEqual(state["ok"], success)
         return state
+
+    def test_windows_powershell_uses_inbox_hash_even_with_foreign_module_path(self):
+        foreign = self.root.parent / "Modules" / "Microsoft.PowerShell.Utility"
+        foreign.mkdir(parents=True)
+        (foreign / "Microsoft.PowerShell.Utility.psd1").write_text(
+            "@{ModuleVersion='7.0';CmdletsToExport=@('Get-FileHash','ConvertTo-Json');"
+            "NestedModules=@('UnavailableCore.dll')}", encoding="ascii")
+        self.env["PSMODULEPATH"] = f"{foreign.parent};{self.ps.parent / 'Modules'}"
+        self.env["PATH"] = str(self.ps.parent)
+        invalid = self.base / "cache" / "uv-0.13.1" / "uv.exe"
+        invalid.parent.mkdir(parents=True)
+        invalid.write_bytes(b"invalid binary")
+        self.assertEqual(self.install("install")["message"], "checksum")
+        self.assertFalse((self.base / "active.json").exists())
+
+    def test_rollback_preserves_active_when_previous_is_incomplete(self):
+        self.base.mkdir(parents=True)
+        active, previous = self.base / "active.json", self.base / "previous.json"
+        record = dict(service="", serviceVersion="", cli=str(self.base / "n-12345678/Scripts/nlm.exe"),
+                      cliVersion="0.21.3")
+        for invalid in ({}, {"service":"", "cli":""}, dict(record, cli=[]), dict(record, cli="")):
+            with self.subTest(previous=invalid):
+                active.write_text(json.dumps(record))
+                previous.write_text(json.dumps(invalid))
+                self.assertEqual(self.install("rollback")["message"], "incompatible")
+                self.assertEqual(json.loads(active.read_bytes()), record)
+                self.assertEqual(json.loads(previous.read_bytes()), invalid)
+
+    def test_locked_activation_retains_both_manifests_and_no_temporary_files(self):
+        self.base.mkdir(parents=True)
+        active, previous = self.base / "active.json", self.base / "previous.json"
+        record = dict(service="", serviceVersion="", cli=str(self.base / "n-12345678/Scripts/nlm.exe"),
+                      cliVersion="0.21.3")
+        before = dict(record, cli="", cliVersion="")
+        active.write_text(json.dumps(record))
+        previous.write_text(json.dumps(before))
+        for file in (active, previous):
+            with self.subTest(file=file.name), file.open("rb"):
+                self.assertEqual(self.install("uninstall")["message"], "busy")
+                self.assertEqual(json.loads(active.read_bytes()), record)
+                self.assertEqual(json.loads(previous.read_bytes()), before)
+                self.assertFalse(list(self.base.glob("*.tmp")))
+        self.install("uninstall", success=True)
+        self.assertEqual(json.loads(active.read_bytes()), before)
+        self.assertEqual(json.loads(previous.read_bytes()), record)
+
+    def test_broken_active_interpreter_never_bypasses_candidate_or_stop_checks(self):
+        from zipfile import ZipFile
+        from zotero.build import windows_bundle
+
+        fixture = self.root.parent / "installer"
+        with ZipFile(io.BytesIO(windows_bundle())) as package:
+            package.extractall(fixture)
+        self.script = fixture / "components.ps1"
+        old = self.base / "s-12345678"
+        (old / ".venv/Scripts").mkdir(parents=True)
+        (old / ".venv/Scripts/python.exe").write_bytes(b"damaged")
+        active = self.base / "active.json"
+        initial = dict(service=str(old), serviceVersion="2.0.0", cli="", cliVersion="", edition="cloud", caj=False)
+        active.write_text(json.dumps(initial))
+        # Trace the exact interpreter and authorization target without launching an installer or service.
+        fixtures = r"""
+function Get-ComponentUV { return 'offline' }
+function New-ComponentEnvironment($folder) {
+    [IO.Directory]::CreateDirectory("$folder\Scripts") | Out-Null
+    [IO.File]::WriteAllText("$folder\Scripts\python.exe", 'healthy')
+}
+function Invoke-ComponentProcess($exe, $arguments) {
+    if ([IO.File]::ReadAllText($exe) -ne 'healthy') { throw 'broken' }
+    $mode = $arguments[-2]
+    if ($mode -ne 'probe' -and $arguments[-1] -ne $current.service) { throw 'wrong target' }
+    [IO.File]::AppendAllText("$State.trace", "$mode ")
+    if ($mode -eq 'stop' -and $env:FIXTURE_BLOCK) { throw $env:FIXTURE_BLOCK }
+}
+"""
+        script = self.script.read_text("ascii")
+        self.script.write_text(script.replace("\ntry {\n", fixtures + "\ntry {\n"), encoding="ascii")
+        trace = self.state.with_suffix(".json.trace")
+        self.env["FIXTURE_BLOCK"] = "busy"
+        self.assertEqual(self.install("repair", plan="cloud")["message"], "busy")
+        self.assertEqual(trace.read_text().split(), ["check", "probe", "stop"])
+        self.assertEqual(json.loads(active.read_bytes()), initial)
+        candidate, = (path for path in self.base.glob("s-*") if path != old)
+        previous = self.base / "previous.json"
+        previous.write_text(json.dumps(dict(initial, service=str(candidate))))
+        self.env["FIXTURE_BLOCK"] = "external"
+        self.assertEqual(self.install("rollback", plan="cloud")["message"], "external")
+        self.assertEqual(json.loads(active.read_bytes()), initial)
+        del self.env["FIXTURE_BLOCK"]
+        self.install("rollback", plan="cloud", success=True)
+        self.assertEqual(json.loads(active.read_bytes())["service"], str(candidate))
+        self.assertEqual(json.loads(previous.read_bytes()), initial)
 
     def test_external_not_owned_and_cancellation(self):
         exe = self.root.parent / "nlm.exe"
@@ -217,7 +313,7 @@ class Components(unittest.TestCase):
     def test_reject_foreign_registration(self):
         self.base.mkdir(parents=True)
         active = self.base / "active.json"
-        original = json.dumps(dict(service="", cli=str(self.base / ".." / "nlm.exe")))
+        original = json.dumps(dict(service="", serviceVersion="", cli=str(self.base / ".." / "nlm.exe"), cliVersion="0.21.3"))
         active.write_text(original)
         self.install("uninstall")
         self.assertEqual(active.read_text(), original)

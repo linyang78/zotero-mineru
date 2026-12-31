@@ -11,17 +11,27 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# PowerShell 7 hosts may pass incompatible modules to the Windows PowerShell installer.
+$previousModulePath = $env:PSModulePath
+$env:PSModulePath = "$PSHOME\Modules"
 $utf8 = [Text.UTF8Encoding]::new($false)
 $result = @{ step='check'; done=$false; ok=$false; message=''; service=''; cli='' }
 
 function Write-ComponentJson($path, $value, $backup = [NullString]::Value) {
     $temp = "$path.$([Guid]::NewGuid().ToString('N')).tmp"
-    [IO.File]::WriteAllText($temp, ($value | ConvertTo-Json -Compress), $utf8)
-    if ([IO.File]::Exists($path)) {
-        [IO.File]::Replace($temp, $path, $backup)
-    } else {
-        [IO.File]::Move($temp, $path)
-    }
+    try {
+        [IO.File]::WriteAllText($temp, ($value | ConvertTo-Json -Compress), $utf8)
+        if (![IO.File]::Exists($path)) { [IO.File]::Move($temp, $path); return }
+        # Status polling can hold a Windows sharing lock during an atomic replace.
+        for ($attempt = 0; ; $attempt++) {
+            try { [IO.File]::Replace($temp, $path, $backup); return }
+            catch {
+                if (($_.Exception.GetBaseException().HResult -band 65535) -notin @(32,33,1175)) { throw }
+                if ($attempt -ge 5) { throw 'busy' }
+                [Threading.Thread]::Sleep(80)
+            }
+        }
+    } finally { [IO.File]::Delete($temp) }
 }
 
 function Set-ComponentStep($name) {
@@ -32,6 +42,12 @@ function Set-ComponentStep($name) {
 
 function Read-ComponentManifest($file) {
     $record = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    foreach ($name in 'service','serviceVersion','cli','cliVersion') {
+        if ($record.$name -isnot [string]) { throw 'incompatible' }
+    }
+    if ([bool]$record.service -ne [bool]$record.serviceVersion -or
+        [bool]$record.cli -ne [bool]$record.cliVersion -or
+        ($record.cli -and $record.cliVersion -ne '0.21.3')) { throw 'incompatible' }
     $prefix = '^' + [regex]::Escape("$base\")
     if (($record.service -and $record.service -notmatch ($prefix + 's-[0-9a-f]{8}$')) -or
         ($record.cli -and $record.cli -notmatch ($prefix + 'n-[0-9a-f]{8}\\Scripts\\nlm\.exe$'))) {
@@ -101,13 +117,9 @@ function New-ComponentEnvironment($folder, $lock, $step) {
     Invoke-ComponentProcess $uv $options $base
 }
 
-function Invoke-ServiceCheck($record, $mode) {
+function Invoke-ServiceCheck($record, $mode, $runner = $record.service) {
     $folder = $record.service
-    $python = "$folder\.venv\Scripts\python.exe"
-    if (!(Test-Path -LiteralPath $python)) {
-        if ($mode -eq 'check') { return }
-        if ($mode -eq 'stop' -and $next.service) { $python = "$($next.service)\.venv\Scripts\python.exe" }
-    }
+    $python = "$runner\.venv\Scripts\python.exe"
     $working = if ($mode -eq 'probe') { $folder } else { $PSScriptRoot }
     $target = if ($mode -eq 'probe') { $record.serviceVersion } else { $folder }
     Invoke-ComponentProcess $python @('-I','-B','-X','utf8',"$PSScriptRoot\service_update.py",$mode,$target) $working
@@ -192,7 +204,8 @@ try {
             $version = ([IO.File]::ReadAllText("$PSScriptRoot\zotero\manifest.json") | ConvertFrom-Json).version
             if ($current.service) {
                 if ([version]$current.serviceVersion -gt [version]$version) { throw 'incompatible' }
-                Invoke-ServiceCheck $current 'check'
+                $deferCheck = $Action -eq 'repair' -or ![IO.File]::Exists("$($current.service)\.venv\Scripts\python.exe")
+                if (!$deferCheck) { Invoke-ServiceCheck $current 'check' }
             }
         }
         if ($newService -or $newCli) {
@@ -230,6 +243,11 @@ try {
             }
             [IO.File]::WriteAllText("$folder\.local\installation-id", [Guid]::NewGuid().ToString('N'), $utf8)
             if ($current.service) {
+                # A damaged installation cannot check itself. Keep the active directory as the guard target.
+                if ($deferCheck) {
+                    Set-ComponentStep 'check'
+                    Invoke-ServiceCheck $current 'check' $folder
+                }
                 foreach ($name in @('scheduler.json','gpu-profile.json')) {
                     $config = "$($current.service)\.local\$name"
                     if ([IO.File]::Exists($config)) { Copy-Item -LiteralPath $config -Destination "$folder\.local" }
@@ -256,7 +274,10 @@ try {
     }
     if (($next | ConvertTo-Json) -ne ($current | ConvertTo-Json)) {
         Set-ComponentStep 'activate'
-        if ($current.service -and $next.service -ne $current.service) { Invoke-ServiceCheck $current 'stop' }
+        if ($current.service -and $next.service -ne $current.service) {
+            $runner = if ($next.service) { $next.service } else { $current.service }
+            Invoke-ServiceCheck $current 'stop' $runner
+        }
         if (![IO.File]::Exists($active)) { Write-ComponentJson $previous $current }
         Write-ComponentJson $active $next $previous
     }
@@ -276,6 +297,7 @@ try {
 } finally {
     if ($lock) { $lock.Dispose() }
     $result.done = $true
-    Write-ComponentJson $State $result
+    try { Write-ComponentJson $State $result }
+    finally { $env:PSModulePath = $previousModulePath }
 }
 if (!$result.ok) { exit 1 }

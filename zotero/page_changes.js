@@ -6,6 +6,17 @@ function reviewUndoFile(md) {
   return PathUtils.join(PathUtils.profileDir, 'mineru-undo-' + md.key + '.json');
 }
 
+async function reviewUndo(doc) {
+  const backup = reviewUndoFile(doc.md);
+  for (const file of [backup, backup + '.pending']) {
+    const data = await IOUtils.readJSON(file).catch(() => null);
+    if (data?.savedHash === doc.hash && data.path === doc.path && data.sourceHash === doc.sourceHash
+        && typeof data.text === 'string' && (data.map === null || typeof data.map === 'string')) {
+      return {file, data};
+    }
+  }
+}
+
 function reviewMap(path) {
   return PathUtils.join(PathUtils.parent(path), 'mineru_pages.json');
 }
@@ -35,9 +46,8 @@ async function reviewDocument(items) {
   const original = record?.original || /(?:advanced|standard)-(?:pdf|caj)-([a-f0-9]{64})\\/i.exec(path)?.[1];
   const map = await reviewMapText(path);
   const doc = await inspectMarkdown(path);
-  const backup = await IOUtils.readJSON(reviewUndoFile(md)).catch(() => null);
-  Object.assign(doc, {source, md, path, sourcePath, hash, sourceHash, map,
-    canUndo: backup?.savedHash === hash && backup.path === path && backup.sourceHash === sourceHash});
+  Object.assign(doc, {source, md, path, sourcePath, hash, sourceHash, map});
+  doc.canUndo = !!await reviewUndo(doc);
   if ((original && original !== sourceHash) || (record && record.source !== source.key)) {
     doc.mapped = false;
     doc.problem = tr('原件已变化，页码可能失效。请重新识别后再合并。', 'The original changed. Parse it again before merging pages.');
@@ -143,10 +153,15 @@ async function commitReview(doc, texts, files = []) {
     if (await syncFileHash(target) !== digest) throw reviewConflict();
   }
   const backup = reviewUndoFile(doc.md);
+  const pending = backup + '.pending';
   await verifyReview(doc);
-  await IOUtils.writeJSON(backup, {path:doc.path, text:doc.text, sourceHash:doc.sourceHash,
-    map:doc.map, savedHash}, {tmpPath:backup + '.tmp', flush:true});
+  // Keep the last good undo record until both document files have been written.
+  if ((await reviewUndo(doc))?.file === pending) await IOUtils.move(pending, backup);
+  await IOUtils.writeJSON(pending, {path:doc.path, text:doc.text, sourceHash:doc.sourceHash,
+    map:doc.map, savedHash}, {tmpPath:pending + '.tmp', flush:true});
   await replaceReview(doc, text, map);
+  // If promotion is interrupted, reopening can still find the matching pending record.
+  await IOUtils.move(pending, backup).catch(() => {});
 }
 
 async function replaceReview(doc, text, map) {
@@ -192,8 +207,7 @@ async function saveManualPage(doc, pageNumber, text) {
 }
 
 async function undoPageChange(doc) {
-  const previous = await IOUtils.readJSON(reviewUndoFile(doc.md));
-  if (!doc.canUndo || previous.path !== doc.path || previous.savedHash !== doc.hash || previous.sourceHash !== doc.sourceHash
-      || typeof previous.text !== 'string' || !(previous.map === null || typeof previous.map === 'string')) throw reviewConflict();
-  await replaceReview(doc, previous.text, previous.map);
+  const previous = await reviewUndo(doc);
+  if (!doc.canUndo || !previous) throw reviewConflict();
+  await replaceReview(doc, previous.data.text, previous.data.map);
 }

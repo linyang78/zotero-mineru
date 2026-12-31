@@ -38,6 +38,68 @@ async function saveServiceSettings(route, body) {
   return xhr.response;
 }
 
+// Only fixed labels, validated version numbers and bounded counts can reach the clipboard.
+function serviceSummary(info, offline = false) {
+  const version = value => typeof value === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(value) ? value : '';
+  const versions = 'Zotero ' + (version(Zotero.version) || '—') + ' · XPI ' + (version(COMPONENT_VERSION) || '—');
+  if (!info) {
+    const state = offline ? tr('服务离线', 'Service offline') : tr('服务未通过检查', 'Service not verified');
+    return {
+      capabilities: state + tr(' · 识别需要兼容的本机服务（1.7.0 起）。', ' · Parsing requires a compatible service (1.7.0 or later).'),
+      upgrade: offline ? (setting('service')
+        ? tr('请启动托管服务后再次检查。', 'Start the managed service and check again.')
+        : tr('源码部署请在原目录运行 start.cmd 后再次检查。', 'For a source install, run start.cmd in its folder and check again.'))
+        : tr('请核对端口、安装位置和服务版本。', 'Check the port, installation and service version.'),
+      diagnostics: versions + '\n' + state
+    };
+  }
+  const scheduler = info.scheduler;
+  const current = version(scheduler?.server_version);
+  const managed = !!setting('serviceRoot') && !!setting('service') && info.api_version === 1;
+  const deployment = managed ? tr('托管服务', 'Managed service') :
+    current === '1.9.0' ? tr('旧版服务，归属未验证', 'Legacy service, ownership unverified') :
+    tr('外部服务（含源码部署）', 'External service (including source installs)');
+  const supported = min => current && Services.vc.compare(current, min) >= 0;
+  const available = [], missing = [];
+  if (info.engine === 'lmdeploy') available.push(tr('本地识别', 'Local parsing'));
+  if (info.cloud?.model === 'vlm') available.push(tr('官方云端识别', 'MinerU Cloud'));
+  if (info.caj === true) available.push('CAJ');
+  for (const [label, min, present] of [
+    [tr('闲置退出', 'Idle exit'), '1.10.0', Number.isInteger(info.service_idle_seconds)],
+    [tr('任务中心', 'Task Center'), '1.12.0', true],
+    [tr('局部识别', 'Page parsing'), '1.15.0', true]
+  ]) {
+    if (supported(min) && info.api_version === 1 && present) available.push(label);
+    else missing.push(label + ' ≥ ' + min);
+  }
+  const capabilities = tr('服务支持 · ', 'Service supports · ') + (available.join(' · ') || '—') +
+    (missing.length ? '\n' + tr('尚不可用，最低服务版本 · ', 'Unavailable, minimum service versions · ') + missing.join(' · ') : '');
+  let upgrade = '';
+  if (missing.length) {
+    if (managed) {
+      upgrade = tr('托管版请在服务空闲后选择原组件目录和对应方案，依次点击“更新”“检测并预览”“确认执行”。',
+        'Managed install. When idle, select its original folder and plan, then Update → Check and Preview → Confirm Plan.');
+    }
+    else if (!current || info.engine === 'cloud' || current === '1.9.0') {
+      upgrade = tr('请先核对安装方式。托管版在原组件目录预览更新，外部安装通过原渠道更新。',
+        'Check how the service was installed. Preview managed updates in the original component folder. Update external installations through their original channel.');
+    }
+    else {
+      upgrade = tr('源码部署请等服务空闲后运行 stop.cmd，备份并保留输出和设置，更新原目录的源码，再运行 setup.ps1 和 start.cmd。其他外部安装按原渠道更新。',
+        'For a source install, run stop.cmd when idle. Back up and retain outputs and settings, update the source in place, then run setup.ps1 and start.cmd. Use the original channel for other external installs.');
+    }
+  }
+  const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 9999999 ? n : '—';
+  const diagnostics = [versions, tr('服务在线 ', 'Service online ') + (current || '—') +
+    (info.api_version === 1 ? ' · API 1' : ''), capabilities];
+  if (typeof scheduler?.paused === 'boolean') diagnostics.push(scheduler.paused
+    ? tr('调度已暂停', 'Scheduler paused') : tr('调度未暂停', 'Scheduler active'));
+  const queue = info.queue;
+  if (queue) diagnostics.push(tr('准备 / 排队 / 运行 ', 'Preparing / queued / running ') +
+    [queue.preparing, queue.queued, queue.running].map(count).join(' / '));
+  return { capabilities: deployment + ' · ' + capabilities, upgrade, diagnostics: diagnostics.join('\n') };
+}
+
 async function initPreferences(root) {
   if (root.dataset.initialized) return;
   root.dataset.initialized = 'true';
@@ -72,11 +134,35 @@ async function initPreferences(root) {
 
   field('tier').value = setting('tier') === 'standard' ? 'standard' : 'advanced';
   field('tier').onchange = () => save('tier', field('tier').value);
+  let diagnostics = '';
+  function describe(info, offline) {
+    const summary = serviceSummary(info, offline);
+    diagnostics = summary.diagnostics;
+    for (const key of ['capabilities','upgrade','diagnostics']) show(key, summary[key]);
+    field('copy-diagnostics').disabled = false;
+  }
+  field('copy-diagnostics').onclick = () => {
+    try {
+      Zotero.Utilities.Internal.copyTextToClipboard(diagnostics);
+      show('copy-status', tr('已复制。未发送任何数据。', 'Copied. No data sent.'));
+    }
+    catch { show('copy-status', tr('复制失败，请手动选择摘要。', 'Copy failed. Select the summary manually.'), true); }
+  };
   async function refresh(keepInputs = false) {
-    for (const key of ['idle','reserve','apply','exit']) field(key).disabled = true;
-    const info = await validateService(await request('/health'));
+    for (const key of ['idle','reserve','apply','exit','copy-diagnostics']) field(key).disabled = true;
+    show('copy-status', '');
+    let info;
+    try {
+      info = await validateService(await request('/health'));
+      if (info.status !== 'ok') throw new Error(tr('服务暂不可用，请检查 start.cmd。', 'Service unavailable. Check start.cmd.'));
+    }
+    catch (error) {
+      describe(null, error instanceof OfflineError);
+      show('cloud', '');
+      throw error;
+    }
+    describe(info);
     const s = info.scheduler;
-    if (info.status !== 'ok') throw new Error(tr('服务暂不可用，请检查 start.cmd。', 'Service unavailable. Check start.cmd.'));
     const lite = info.engine === 'cloud';
     const status = [tr('已连接', 'Connected'), s?.server_version && 'v' + s.server_version];
     field('tier').disabled = field('agentero-apply').disabled = lite;

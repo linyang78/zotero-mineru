@@ -184,3 +184,76 @@ class JournalTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "任务记录"):
                 jobs.submit(self.pdf, provider="cloud")
         self.assertFalse(jobs.history() or self.calls)
+
+    def test_damaged_record_does_not_block_healthy_recovery_or_allow_resubmission(self):
+        jobs = self.open()
+        jobs.scheduler.control("pause", {})
+        healthy = jobs.submit(self.pdf)["id"]
+        affected = self.root / "other.pdf"
+        affected.write_bytes(b"%PDF-uncertain")
+        key = jobs.submit(affected)["id"]
+        jobs.shutdown()
+
+        store = JobStore(self.root/"outputs")
+        broken = '{"unreadable":"private-marker"'
+        with store.db:
+            store.db.execute("UPDATE jobs SET state=? WHERE id=?", (broken, key))
+        store.db.close()
+        cloud.KEY.touch()
+        with self.assertLogs(level="WARNING") as warnings:
+            restored = self.open()
+        self.assertNotIn("private-marker", str(warnings.output))
+        self.assertNotIn(key, str(warnings.output))
+        self.assertTrue(restored.wait(5))
+        self.assertEqual(restored.lookup(healthy)["status"], "done")
+        self.assertEqual([row["id"] for row in restored.history()], [healthy])
+        for provider in ("local", "cloud"):
+            with self.assertRaisesRegex(ValueError, "损坏"):
+                restored.submit(affected, provider=provider)
+        self.assertEqual(self.parse.call_count, 1)
+        self.assertFalse(self.calls)
+        self.assertEqual(restored.store.db.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone(), (broken,))
+
+    def test_invalid_fields_and_encoding_are_isolated_per_row(self):
+        store = JobStore(self.root/"outputs")
+        valid = dict(id="advanced-pdf-"+"a"*64, tier="advanced", path=str(self.pdf),
+                     provider="local", priority="interactive", status="done")
+        store.save(valid)
+        bad = [None, [], dict(valid, path=None), dict(valid, updated_at="yesterday"),
+               dict(valid, seconds="bad", pages=1), dict(valid, force="false"),
+               dict(valid, provider="cloud", status="running", _receipt={"batch_id":"?"}),
+               dict(valid, status="queued", path={}), dict(valid, seconds=float("nan"))]
+        with store.db:
+            for i, item in enumerate(bad):
+                key = f"advanced-pdf-{i:064x}"
+                if isinstance(item, dict):
+                    item["id"] = key
+                store.db.execute("INSERT INTO jobs VALUES (?,?)", (key, json.dumps(item)))
+            store.db.execute("INSERT INTO jobs VALUES (?,CAST(x'FF' AS TEXT))", ("advanced-pdf-"+"e"*64,))
+            store.db.execute("INSERT INTO jobs VALUES ('unexpected',?)", (json.dumps(valid),))
+        store.db.close()
+        with self.assertLogs(level="WARNING"):
+            restored = self.open()
+        self.assertEqual([item["id"] for item in restored.history()], [valid["id"]])
+        self.assertEqual(restored.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0], len(bad)+3)
+        self.assertFalse(self.calls)
+        self.parse.assert_not_called()
+
+    def test_damaged_history_still_allows_read_only_cache_reuse(self):
+        jobs = self.open()
+        key = jobs.submit(self.pdf)["id"]
+        self.assertTrue(jobs.wait(5))
+        markdown = Path(jobs.lookup(key)["markdown"])
+        markdown.write_text("manual revision")
+        with jobs.store.db:
+            jobs.store.db.execute("UPDATE jobs SET state='{}' WHERE id=?", (key,))
+        jobs.shutdown()
+        with self.assertLogs(level="WARNING"):
+            restored = self.open()
+        cached = restored.submit(self.pdf, provider="cloud")
+        self.assertTrue(cached["cached"])
+        self.assertFalse(cached["can_force"])
+        self.assertEqual(markdown.read_text(), "manual revision")
+        self.assertEqual(restored.store.db.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone(), ("{}",))
+        self.assertFalse(self.calls)
+        self.assertEqual(self.parse.call_count, 1)
