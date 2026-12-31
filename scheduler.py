@@ -232,7 +232,7 @@ class Scheduler:
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
         if self.calibration == "running":
             mode = "正在校准"
-        return dict(server_version="1.15.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
+        return dict(server_version="2.0.0", mode="轻量云端" if self.cloud_only else mode, calibration=self.calibration,
                     paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)

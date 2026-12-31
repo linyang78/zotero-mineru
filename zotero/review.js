@@ -1,8 +1,7 @@
 let reviewDialog;
 
-function showReview(window) {
+function showReview(window, items = window.ZoteroPane.getSelectedItems(), index) {
   if (reviewDialog?.open) return reviewDialog;
-  const items = window.ZoteroPane.getSelectedItems();
   const dialog = reviewDialog = window.MozXULElement.parseXULToFragment(`
     <dialog xmlns="http://www.w3.org/1999/xhtml" id="mineru-review" aria-labelledby="mr-title">
       <style>
@@ -260,6 +259,6 @@ function showReview(window) {
   window.document.documentElement.append(dialog);
   dialog.showModal();
   message(tr('正在检查 Markdown…', 'Checking Markdown…'));
-  perform(() => load(), false);
+  perform(() => load(index), false);
   return dialog;
 }

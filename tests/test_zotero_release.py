@@ -21,6 +21,8 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(set(archive.namelist()), {"bootstrap.js", "manifest.json", "preferences.xhtml"})
                 manifest = json.loads(archive.read("manifest.json"))
                 script = archive.read("bootstrap.js").decode()
+            self.assertIn("KaTeX 0.19.6", script)
+            self.assertIn("Copyright (c) 2013-2020 Khan Academy and other contributors", script)
             installer = Path(folder) / WINDOWS.name
             installer.write_bytes(windows_bundle())
             self.assertIn(f"{REPO}/releases/download/v{manifest['version']}/{WINDOWS.name}", script)

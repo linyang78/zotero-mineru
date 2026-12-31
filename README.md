@@ -6,6 +6,19 @@ Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, 
 
 The Zotero extension uses the local Windows service in this repository for recognition. Gemini Notebook integration uses [Gemini Notebook CLI & MCP Server](https://github.com/jacob-bd/gemini-notebook-mcp-cli) through its `nlm` command. This is an independent integration. The XPI contains no models, account credentials, or third-party CLI binaries.
 
+## PDF and Markdown workspace in 2.0
+
+Select one parsed paper, PDF or Markdown attachment. Right-click **MinerU: PDF and Markdown Workspace** or open it from **Tools**. The workspace reads the existing local files without starting the recognition service.
+
+| Goal | Action |
+| --- | --- |
+| Compare a page | Turn pages with **PgUp** and **PgDn**, or enter a page number. Zoom the PDF with **Ctrl +** and **Ctrl -**. **Ctrl 0** fits the page width. |
+| Check an equation | Click the location button beside the equation to highlight its source when coordinates exist. Click **TeX** to copy the LaTeX. Unsupported formulas stay visible as text. |
+| Correct text | **Edit** or **Ctrl E** opens the Markdown source. Compare the changes before saving. **Ctrl S** previews unreviewed changes and asks for confirmation once compared. Undo restores the last saved version. |
+| Reprocess or export | **Review** opens quality checks for the same paper. Reprocess only a confirmed range. **Export** copies the saved Markdown and pictures. Notebook upload is a separate command. |
+
+The workspace blocks executable markup and remote images. Local pictures must be PNG, WebP, JPEG, GIF or BMP files of at most 32 MiB each under `images/`. A missing page map leaves the full Markdown available for editing without synchronized positioning. A changed source or page-count conflict blocks writes. Open CAJ originals in their own reader. See the [2.0 validation report](docs/validation-2.0.md).
+
 ## Where to find settings
 
 In Zotero for Windows, open **Edit → Settings → MinerU** or **Tools → MinerU and Gemini Notebook Settings…**. Under **Language**, choose **Follow Zotero**, **English**, or **Simplified Chinese**. The settings page, menus and upload dialog use this preference. In the standalone app, use the language selector in the upper-right corner. The two choices are independent.
@@ -84,6 +97,7 @@ Use **Retry file** for a confirmed failure. If a source was renamed, removed or 
 
 | Command in Zotero | Behavior |
 | --- | --- |
+| MinerU: PDF and Markdown Workspace… | Compare an existing result with the original PDF, locate equations, edit, undo and export. |
 | MinerU: Parse PDF / CAJ Locally (Skip Existing) | Parse local files with GPU inference. The default is Advanced. The extension supports parent items, individual attachments, multi-selection, and Ctrl+A. |
 | MinerU: Parse PDF / CAJ in the Cloud… | Review the upload list. On confirmation, send uncached PDFs to [MinerU's official VLM API](https://mineru.net/apiManage/docs). CAJ is first converted to PDF locally. The provider limits each input to 200 MB and 200 pages. |
 | MinerU: Export Markdown and Images… | Copy the Markdown and its images to a directory per paper. Repeated exports use unique names. The service can be offline. |

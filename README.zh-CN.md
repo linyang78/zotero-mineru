@@ -4,6 +4,19 @@
 
 Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接口。默认用 [MinerU](https://github.com/opendatalab/MinerU) 在本机以 Advanced 档识别 PDF 和 CAJ。也可逐批选择 MinerU 官方云端 VLM。插件另提供独立的 Google Gemini Notebook 上传操作。
 
+## 2.0 对照工作区
+
+选中一份已识别的条目、PDF 或 Markdown，右键点 **MinerU PDF 与 Markdown 对照…**，也可从 **工具** 打开。查看、编辑和导出已有结果无需启动识别服务。
+
+| 操作 | 用法 |
+| --- | --- |
+| 逐页对照 | 左侧原 PDF，右侧 Markdown。用 **PgUp / PgDn** 或输入页码同步翻页。**Ctrl +** 和 **Ctrl -** 缩放，**Ctrl 0** 恢复适合宽度。 |
+| 核对公式 | 点公式旁的定位按钮高亮原文。没有可靠坐标时会提示。**TeX** 复制 LaTeX，不支持的公式保留原文。 |
+| 修改与恢复 | 选 **编辑** 或按 **Ctrl E**。修改后先对比，再确认保存。**Ctrl S** 先展示差异，再按一次提示保存。可撤销一次。 |
+| 重识别与导出 | **质量复核** 打开同一篇文档的疑点和局部识别。**导出** 复制已保存的 Markdown 和图片。上传笔记本单独确认。 |
+
+工作区不会执行文档里的脚本或加载远程图片。仅显示 `images/` 下每张不超过 32 MiB 的 PNG、WebP、JPEG、GIF、BMP。旧缓存缺少页界时可编辑整篇，不猜测定位。原文变更或页数冲突时禁止覆盖。CAJ 原件仍需用原阅读器查看。详见 [2.0 验证范围](docs/validation-2.0.md)。
+
 ## 首次使用与设置
 
 在 Windows x64 上用 **工具 → 插件 → 齿轮 → 从文件安装插件** 安装[最新版 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。从 1.9.0 起可直接在 Zotero 中部署，也可以[从源码部署](#从源码部署)。

@@ -41,6 +41,17 @@ def windows_bundle():
     return data.getvalue()
 
 
+def katex():
+    vendor = HERE / "vendor"
+    code = (vendor / "katex.min.js").read_text(encoding="utf-8")
+    license_text = (vendor / "KATEX-LICENSE.txt").read_text(encoding="utf-8")
+    if hashlib.sha256(code.encode()).hexdigest() != "44911655bc66ff7c0e5c0b9b60b6cc9a8f53aafee64c7e3398da672d306c5cf8":
+        raise ValueError("KaTeX 0.19.6 bundle digest mismatch")
+    return (f"/* KaTeX 0.19.6\n{license_text}\n*/\n"
+            "const MineruKatex = (() => { const module = {exports:{}}; const exports = module.exports;\n"
+            + code + "\nreturn module.exports; })();\n")
+
+
 def build(target=XPI, *, release=False):
     target.parent.mkdir(exist_ok=True)
     blob = windows_bundle()
@@ -55,8 +66,8 @@ def build(target=XPI, *, release=False):
             write(archive, name, (HERE / name).read_text(encoding="utf-8"))
         scripts = ("language.js", "bootstrap.js", "notebook.js", "sync.js", "settings.js",
                    "components.js", "installer.js", "tasks.js", "attachment.js", "storage.js", "storage_dialog.js",
-                   "quality.js", "page_changes.js", "review.js")
-        write(archive, "bootstrap.js", installer + "\n".join(
+                   "quality.js", "page_changes.js", "review.js", "pdf_view.js", "markdown_view.js", "workspace.js")
+        write(archive, "bootstrap.js", installer + katex() + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 
 

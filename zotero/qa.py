@@ -113,9 +113,22 @@ def run(mode):
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
     elif mode == "offline":
+        from qa_documents import make_documents
+        from reportlab.pdfgen.canvas import Canvas
+        pdf, _ = make_documents(root)
+        long_pdf = root / "long.pdf"
+        document = Canvas(str(long_pdf), pagesize=(612, 792), invariant=1)
+        for page in range(1, 121):
+            document.drawString(56, 720, f"Synthetic page {page}")
+            if page == 120:
+                document.rect(90, 180, 425, 405, fill=1)
+            document.showPage()
+        document.save()
+        config.update(pdf=str(pdf), longPdf=str(long_pdf))
         scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js", "qa_sync.js",
                         "qa_attachment.js", "qa_storage.js", "qa_storage_dialog.js",
-                        "qa_quality.js", "qa_page_changes.js", "qa_review.js"])
+                        "qa_quality.js", "qa_page_changes.js", "qa_review.js",
+                        "qa_pdf_view.js", "qa_markdown_view.js", "qa_workspace.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

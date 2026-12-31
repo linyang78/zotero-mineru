@@ -163,7 +163,7 @@ async function smoke() {
     });
     popup.dispatchEvent(new window.Event('popupshowing'));
     const buttons = popup.querySelectorAll('menuitem[label^="MinerU"]');
-    if (buttons.length !== 4 || buttons[index].disabled || !buttons[3].getAttribute('label').includes('官方云端') ||
+    if (buttons.length !== 5 || buttons[index].disabled || !buttons[3].getAttribute('label').includes('官方云端') ||
         buttons[2].getAttribute('label') !== 'MinerU 上传到 Gemini Notebook…') throw new Error('Missing context menu');
     buttons[index].dispatchEvent(new window.Event('command'));
     if (interact) await interact();

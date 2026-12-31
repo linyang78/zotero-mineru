@@ -34,6 +34,9 @@ Zotero.uiReadyPromise.then(async () => {
       await qaQuality(window, root, check);
       await qaPageChanges(window, root, check);
       await qaReview(window, root, check);
+      await qaPDFView(window, root, check);
+      await qaMarkdownView(window, root, check);
+      await qaWorkspace(window, root, check);
     }
   }
   catch (e) {

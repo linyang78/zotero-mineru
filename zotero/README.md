@@ -10,11 +10,15 @@
 
 ## 安装与使用
 
-1. 按[项目说明](../README.zh-CN.md)部署模型，运行项目根目录的 `start.cmd`。服务就绪后，[本机状态页](http://127.0.0.1:18765/health)应显示 `"status":"ok"`。
-2. 在 Zotero 的 **工具 → 插件** 中，点击齿轮，选择 **从文件安装插件**，打开[发布包](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。自行按下文打包时使用生成的 `dist/zotero-mineru.xpi`。旧版本升级时直接选择新包，插件 ID 与用户偏好沿用原值。
+1. 在 Zotero 的 **工具 → 插件** 中，点击齿轮，选择 **从文件安装插件**，打开[发布包](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。自行按下文打包时使用生成的 `dist/zotero-mineru.xpi`。旧版本升级时直接选择新包，插件 ID 与用户偏好沿用原值。
+2. 按[项目说明](../README.zh-CN.md)在设置中选择需要的组件或复用已有服务。托管服务按需启动。源码安装可运行项目根目录的 `start.cmd`。
 3. 在个人文库里选中论文条目或 PDF、CAJ 附件，右键选 **MinerU 识别 PDF / CAJ（本地，跳过已有）**。要处理整个分类，可在列表中按 `Ctrl+A`。右键菜单较长时，Zotero 会把插件命令收进子菜单。
 4. 在原条目下双击标题以 `MinerU Markdown [附件键]` 开头的链接即可打开本机文件。独立附件没有父条目时，插件会将 Markdown 加到相同分类，并在两个附件间建立关联。
 5. 右键选 **MinerU 导出 Markdown 和图片…**，再选择目标文件夹。既可选父条目，也可单选来源附件或生成的 Markdown。每份结果独占一个目录，含以来源文件命名的 `.md` 和原有的 `images/`。重复导出会创建带编号的新目录，已有文件不会被覆盖。导出不要求服务在线。
+
+## PDF 与 Markdown 对照
+
+2.0.0 的右键和工具菜单均可打开对照工作区。选一份已关联 Markdown 的来源，左侧核对 PDF，右侧编辑、对比修改后保存。定位按钮需要可靠的公式坐标。旧缓存无页码时只能整篇编辑。撤销记录只保留上一次，存于本机 Zotero 配置目录。详见[对照工作区](../README.zh-CN.md#20-对照工作区)。
 
 ## MinerU 官方云端
 

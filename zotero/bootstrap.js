@@ -13,6 +13,7 @@ async function startup({ id }) {
         setEnabled(!busy && items.length > 0);
       },
       onCommand(event, { items }) {
+        if (action === 'workspace') return showWorkspace(event.target.ownerGlobal, items);
         return run(event.target.ownerGlobal, items, action);
       }
     };
@@ -22,7 +23,8 @@ async function startup({ id }) {
     menus: [command('MinerU 识别 PDF / CAJ（本地，跳过已有）', 'MinerU: Parse PDF / CAJ Locally (Skip Existing)', 'recognize'),
             command('MinerU 导出 Markdown 和图片…', 'MinerU: Export Markdown and Images…', 'export'),
             command('MinerU 上传到 Gemini Notebook…', 'MinerU: Upload to Gemini Notebook…', 'notebook'),
-            command('MinerU 官方云端识别 PDF / CAJ…', 'MinerU: Parse PDF / CAJ in the Cloud…', 'cloud')]
+            command('MinerU 官方云端识别 PDF / CAJ…', 'MinerU: Parse PDF / CAJ in the Cloud…', 'cloud'),
+            command('MinerU PDF 与 Markdown 对照…', 'MinerU: PDF and Markdown Workspace…', 'workspace')]
   });
   Zotero.MinerULocal = { initPreferences };
   await Zotero.PreferencePanes.register({
@@ -32,6 +34,10 @@ async function startup({ id }) {
   toolsMenuID = Zotero.MenuManager.registerMenu({
     menuID: 'mineru-local-settings-menu', pluginID: id, target: 'main/menubar/tools',
     menus: [{
+      menuType: 'menuitem',
+      onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU PDF 与 Markdown 对照…', 'MinerU PDF and Markdown Workspace…')); },
+      onCommand(event) { return showWorkspace(event.target.ownerGlobal); }
+    }, {
       menuType: 'menuitem',
       onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 与 Gemini Notebook 设置…', 'MinerU and Gemini Notebook Settings…')); },
       onCommand() { return Zotero.Utilities.Internal.openPreferences(PANE); }
@@ -66,6 +72,7 @@ function shutdown() {
   taskDialog?.close();
   storageDialog?.close();
   reviewDialog?.close();
+  workspaceDialog?.close();
   notebookDialog?.close();
   if (toolsMenuID) Zotero.MenuManager.unregisterMenu(toolsMenuID);
   delete Zotero.MinerULocal;

@@ -12,6 +12,8 @@ Version 1.13.0 checks the active profile with `nlm login --check` and uses `note
 
 ## Processing and integrations · 文档处理与集成
 
+The XPI includes the [KaTeX 0.19.6](https://www.npmjs.com/package/katex/v/0.19.6) JavaScript distribution for local MathML generation. The [MIT notice](zotero/vendor/KATEX-LICENSE.txt) is also embedded in the XPI. The PDF pane uses the copy of [PDF.js](https://github.com/mozilla/pdf.js) supplied by Zotero. 插件内置 KaTeX 0.19.6 的 JavaScript 与 MIT 许可，使用 Zotero 自带的 PDF.js 显示原页。排版不依赖外部网站或在线字体。
+
 | Project / 项目 | Role / 用途 | Upstream terms / 上游许可 |
 | --- | --- | --- |
 | [OpenDataLab / MinerU](https://github.com/opendatalab/MinerU) | Local parsing via the official Python package 4.5.6 · 本地文档解析、公式及表格识别 | [Project license](https://github.com/opendatalab/MinerU/blob/master/LICENSE.md) |

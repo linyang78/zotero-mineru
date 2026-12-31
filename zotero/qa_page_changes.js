@@ -57,9 +57,24 @@ async function qaPageChanges(window, root, check) {
     const merged = await reviewDocument([md]);
     check(merged.pages.length === 3 && merged.mapped && merged.text === 'First\n\nSecond\n\n' + texts[2],
       'M07','连续两页按新页界合并，末页不变');
+    await saveManualPage(merged, 2, 'Manual edit');
+    const edited = await reviewDocument([md]);
+    check(edited.mapped && edited.text === 'First\n\nManual edit\n\n' + texts[2] && edited.canUndo,
+      'M10', '手工保存只修改选定页，重开仍可撤销');
+    await undoPageChange(edited);
+    check((await reviewDocument([md])).text === merged.text, 'M11', '恢复手工修改前的页界与内容');
     await IOUtils.writeUTF8(path, 'manual conflict');
     check(await fail(undoPageChange(merged)) && await IOUtils.readUTF8(path) === 'manual conflict',
       'M08','拒绝撤销覆盖后续人工编辑');
+    await IOUtils.remove(reviewMap(path));
+    const legacy = await reviewDocument([source]);
+    check(!legacy.mapped && await fail(saveManualPage(legacy, 2, 'guess')), 'M12', '旧缓存不猜测页界');
+    await saveManualPage(legacy, 1, 'legacy edited');
+    const changed = await reviewDocument([source]);
+    check(!changed.mapped && changed.text === 'legacy edited' && changed.canUndo && !await IOUtils.exists(reviewMap(path)),
+      'M13','整篇编辑不生成虚构页界');
+    await undoPageChange(changed);
+    check(await IOUtils.readUTF8(path) === 'manual conflict', 'M14', '旧缓存可撤销');
     await IOUtils.writeUTF8(pdf,'source replaced');
     check(!(await reviewDocument([source])).mapped && await fail(reparsePages(merged,1,1,'local')),
       'M09','源 PDF 替换后禁止按旧映射提交');

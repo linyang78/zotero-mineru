@@ -132,7 +132,7 @@ async function commitReview(doc, texts, files = []) {
   const starts = [];
   let offset = 0;
   for (const part of texts) { starts.push(offset); offset += part.length; }
-  const map = JSON.stringify({version:1, hash:savedHash, starts});
+  const map = doc.mapped ? JSON.stringify({version:1, hash:savedHash, starts}) : doc.map;
   for (const {file, name, digest} of files) {
     const images = PathUtils.join(PathUtils.parent(doc.path), 'images');
     storageLocal(images);
@@ -171,6 +171,24 @@ async function savePageChange(doc, preview) {
   if (start === end) texts[start-1] = after.trimEnd() + (end < texts.length ? '\n\n' : '\n');
   else texts.splice(start-1, segments.length, ...segments);
   await commitReview(doc, texts, files);
+}
+
+async function saveManualPage(doc, pageNumber, text) {
+  if (doc.problem || !Number.isInteger(pageNumber) || !text.trim() || text.includes('\0')) throw reviewConflict();
+  if (!doc.mapped) {
+    if (pageNumber !== 1) throw reviewConflict();
+    return commitReview(doc, [text]);
+  }
+  const texts = doc.pages.map(page => doc.text.slice(page.start, page.end));
+  if (pageNumber < 1 || pageNumber > texts.length) throw reviewConflict();
+  const old = texts[pageNumber-1];
+  const lineBreak = old.includes('\r\n') ? '\r\n' : '\n';
+  let next = text.replace(/\r?\n/g, lineBreak);
+  if (pageNumber < texts.length && !next.endsWith(lineBreak + lineBreak)) {
+    next = next.replace(/(?:\r?\n)*$/, '') + lineBreak + lineBreak;
+  }
+  texts[pageNumber-1] = next;
+  await commitReview(doc, texts);
 }
 
 async function undoPageChange(doc) {
