@@ -14,6 +14,9 @@ Zotero.uiReadyPromise.then(async () => {
     const window = Zotero.getMainWindow();
     await Zotero.Promise.delay(500);
     check(menuID && !Zotero.Prefs.get('sync.autoSync'), 'I01', '插件已注册，临时配置与临时数据库匹配，自动同步已关闭');
+    check(!setting('language') && uiLanguage() === (/^zh\b/i.test(Zotero.locale) ? 'zh-CN' : 'en'),
+      'I02', '未配置语言时跟随 Zotero 当前语言');
+    Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
     if (mode === 'gpu') await qaGpu(window, root, check, result);
     if (mode === 'ui') await qaUI(window, root, check);
     if (mode === 'transport') {

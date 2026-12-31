@@ -2,12 +2,15 @@
 
 import gc
 import sys
+import tempfile
 import tkinter as tk
 import unittest
+from pathlib import Path
 from tkinter import ttk
 from unittest.mock import Mock, patch
 
 from desktop import SchedulerPanel
+from desktop_locale import Language, save_language, selected_language
 
 
 def tearDownModule():
@@ -30,21 +33,38 @@ class CloudPickerTests(unittest.TestCase):
         self.enterContext(patch("desktop.threading.Thread", side_effect=lambda target, **kw: Mock(start=target)))
         confirm = self.enterContext(patch("desktop.messagebox.askokcancel", side_effect=[False, True]))
         batch = self.enterContext(patch("desktop.batch", return_value=0))
-        desktop.main()
+        desktop.main(language="zh")
         body, = root.winfo_children()
-        bar = next(c for c in body.winfo_children() if isinstance(c, ttk.Frame))
+        header, bar = [c for c in body.winfo_children() if isinstance(c, ttk.Frame)]
         controls = {c["text"]:c for c in bar.winfo_children() if isinstance(c, ttk.Button)}
         mode = next(c for c in bar.winfo_children() if isinstance(c, ttk.Combobox))
         self.assertIn("本地", mode.get())
         self.assertIn("云端 Token", controls)
         controls["添加文件"].invoke()
         mode.current(2)
+        selector = next(c for c in header.winfo_children() if isinstance(c, ttk.Combobox))
+        preference = Path(self.enterContext(tempfile.TemporaryDirectory())) / "desktop-language"
+        self.enterContext(patch("desktop_locale.PREFERENCE", preference))
+        selector.current(2)
+        selector.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertEqual(selected_language(), "en")
+        self.assertEqual(mode.get(), "MinerU Cloud · VLM")
+        self.assertEqual(controls["开始识别"]["text"], "Start")
+        tree = next(c for c in body.winfo_children() if isinstance(c, ttk.Treeview))
+        self.assertEqual(tree.item(tree.get_children()[0], "values")[1], "Pending")
         controls["开始识别"].invoke()
         batch.assert_not_called()
+        self.assertEqual(confirm.call_args.args[0], "Confirm MinerU Cloud upload")
         controls["开始识别"].invoke()
         root.update()
         self.assertEqual(confirm.call_count, 2)
         self.assertEqual(batch.call_args.kwargs, {"provider":"cloud"})
+        selector.current(1)
+        selector.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertEqual(mode.get(), "官方云端 · VLM")
+        self.assertEqual(selected_language(), "zh")
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows desktop")
@@ -147,3 +167,44 @@ class SchedulerControlsTest(unittest.TestCase):
         save.invoke()
         self.wait_for_response()
         self.control.assert_called_with("configure", idle_seconds=600, max_workers=1, reserve_mib=8192)
+
+    def test_switch_scheduler_and_messages(self):
+        self.panel.language.code = "en"
+        self.panel.refresh_language()
+        self.assertIn("Running", self.panel.activity["text"])
+        self.assertIn("Waiting for VRAM", self.panel.activity["text"])
+        self.assertIn("Shared model", self.panel.service["text"])
+        self.assertIn("1 min 10 s", self.panel.service["text"])
+        self.assertEqual(self.panel.pause["text"], "Pause queue")
+        self.assertIn("GPU usage", self.panel.memory["text"])
+        self.panel.settings.invoke()
+        window, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        window.withdraw()
+        self.assertEqual(window.title(), "GPU scheduler settings")
+        frame, = window.winfo_children()
+        buttons = {w["text"]: w for w in frame.winfo_children() if isinstance(w, ttk.Button)}
+        self.assertEqual(set(buttons), {"Apply", "Cancel"})
+        buttons["Cancel"].invoke()
+        self.panel.update({}, "服务未启动，请运行 start.cmd。")
+        self.assertIn("Service offline", self.panel.activity["text"])
+        self.control.assert_called_once_with(None)
+
+
+class LanguageTests(unittest.TestCase):
+    def test_preferences(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "private" / "desktop-language"
+        self.enterContext(patch("desktop_locale.PREFERENCE", path))
+        with patch("desktop_locale.system_language", return_value="en"):
+            self.assertEqual(Language(selected_language()).code, "en")
+            save_language("zh")
+            self.assertEqual(Language(selected_language()).code, "zh")
+            save_language("auto")
+            self.assertEqual(Language(selected_language()).code, "en")
+            path.write_bytes(b"invalid")
+            self.assertEqual(selected_language(), "auto")
+
+    def test_client_progress(self):
+        message = "排队中 · 第 3 位 · 等待 GPU 资源充足 · 公式密集 · 15 页 · 预计识别 25 秒"
+        self.assertEqual(Language("en").message(message),
+                         "Queued · #3 · Waiting for GPU capacity · Equation-heavy · 15 pages · Estimated 25 s")
+        self.assertEqual(Language("zh").message(message), message)

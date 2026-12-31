@@ -6,22 +6,26 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from client import batch, control, documents, duration, release_note
+from desktop_locale import Language, LANGUAGES, save_language, selected_language
 import cloud
 
 
 class SchedulerPanel:
-    def __init__(self, root, body):
+    def __init__(self, root, body, language=None):
         self.root = root
+        self.language = language or Language("zh")
+        self.last = None
+        self.action = None
         self.state = {}
         self.timer = None
         self.revision = 0
         top = ttk.Frame(body)
         top.pack(fill="x")
-        self.title = ttk.Label(top, text="正在检查本机服务…", foreground="#176856")
+        self.title = ttk.Label(top, foreground="#176856")
         self.title.pack(side="left")
-        self.settings = ttk.Button(top, text="调度设置…", command=self.configure)
-        self.release = ttk.Button(top, text="立即让出 GPU", command=lambda: self.fetch("release"))
-        self.pause = ttk.Button(top, text="暂停队列", command=lambda: self.fetch(
+        self.settings = ttk.Button(top, command=self.configure)
+        self.release = ttk.Button(top, command=lambda: self.fetch("release"))
+        self.pause = ttk.Button(top, command=lambda: self.fetch(
             "resume" if self.state["paused"] else "pause"))
         self.buttons = (self.settings, self.release, self.pause)
         for button in self.buttons:
@@ -35,7 +39,27 @@ class SchedulerPanel:
         self.service.pack(anchor="w", pady=(3, 0))
         self.activity = ttk.Label(body, foreground="#536881", wraplength=825)
         self.activity.pack(anchor="w", pady=(3, 14))
+        self.refresh_language()
         root.after(0, self.fetch)
+
+    def refresh_language(self):
+        t = self.language
+        self.settings.config(text=t("调度设置…", "Scheduler settings…"))
+        self.release.config(text=t("立即让出 GPU", "Release GPU now"))
+        if self.last:
+            self.update(*self.last)
+        else:
+            self.title.config(text=t("正在检查本机服务…", "Checking the local service…"))
+            self.pause.config(text=t("暂停队列", "Pause queue"))
+        if self.action:
+            self.show_pending()
+
+    def show_pending(self):
+        t = self.language
+        for button in self.buttons:
+            button.state(["disabled"])
+        self.activity.config(text=t("正在等待 GPU 工作进程退出…", "Waiting for GPU workers to exit…")
+                             if self.action == "release" else t("正在发送调度请求…", "Sending scheduler request…"))
 
     def fetch(self, action=None, **settings):
         # An earlier health poll must never overwrite a newer user command.
@@ -44,14 +68,14 @@ class SchedulerPanel:
         if self.timer is not None:
             self.root.after_cancel(self.timer)
             self.timer = None
+        self.action = action
         if action:
-            for button in self.buttons:
-                button.state(["disabled"])
-            self.activity.config(text="正在等待 GPU 工作进程退出…" if action == "release" else "正在发送调度请求…")
+            self.show_pending()
 
         def finish(data, error):
             if revision != self.revision:
                 return
+            self.action = None
             try:
                 self.update(data, error)
             except (KeyError, TypeError, ValueError):
@@ -59,7 +83,8 @@ class SchedulerPanel:
                 self.update({}, error)
             self.timer = self.root.after(2500, self.fetch)
             if error and action:
-                messagebox.showerror("调度操作未确认", error)
+                messagebox.showerror(self.language("调度操作未确认", "Scheduler action unconfirmed"),
+                                     self.language.message(error))
 
         def worker():
             try:
@@ -71,33 +96,38 @@ class SchedulerPanel:
         threading.Thread(target=worker, daemon=True).start()
 
     def update(self, info, error=None):
+        self.last = info, error
+        t = self.language
         self.state = state = info.get("scheduler") or {}
         for button in self.buttons:
             button.state(["!disabled" if state else "disabled"])
+        self.pause.config(text=t("继续识别", "Resume") if state.get("paused") else t("暂停队列", "Pause queue"))
         if not state:
-            self.title.config(text="调度不可用" if error else "旧版服务在线")
+            self.title.config(text=t("调度不可用", "Scheduler unavailable") if error
+                              else t("旧版服务在线", "Legacy service online"))
             self.memory.config(text="")
             self.service.config(text="")
             self.meter.config(value=0)
-            self.activity.config(text=error or "仍可识别文档。调度功能需要在空闲时重启新版服务。")
+            self.activity.config(text=t.message(error) if error else t(
+                "仍可识别文档。调度功能需要在空闲时重启新版服务。",
+                "Recognition is available. Restart the updated service when idle to enable scheduling."))
             return
         version = state.get("server_version") or info.get("server_version")
         prefix = f'v{version}   ·   ' if version else ''
-        self.title.config(text=prefix + f'{state["mode"]}   ·   {info["gpu"]}')
-        self.pause.config(text="继续识别" if state["paused"] else "暂停队列")
+        self.title.config(text=prefix + f'{t.message(state["mode"])}   ·   {info["gpu"]}')
         memory = state["memory"]
         total, free, owned = memory["total_mib"], memory["free_mib"], memory["worker_mib"]
         if total and free is not None:
             self.meter.config(value=100 * (total - free) / total)
-            values = [f"可用 {free/1024:.1f} / {total/1024:.1f} GiB"]
+            values = [t("可用", "Free") + f" {free/1024:.1f} / {total/1024:.1f} GiB"]
             if owned is not None:
-                values += [f"MinerU {owned/1024:.1f} GiB", f"其他约 {max(0, total-free-owned)/1024:.1f} GiB"]
+                values += [f"MinerU {owned/1024:.1f} GiB", t("其他约", "Other apps ≈") + f" {max(0, total-free-owned)/1024:.1f} GiB"]
             if memory.get("utilization") is not None:
-                values.append(f'GPU 利用率 {memory["utilization"]}%')
+                values.append(t("GPU 利用率", "GPU usage") + f' {memory["utilization"]}%')
             self.memory.config(text="    ·    ".join(values))
         else:
             self.meter.config(value=0)
-            self.memory.config(text="显存状态暂不可用")
+            self.memory.config(text=t("显存状态暂不可用", "VRAM data unavailable"))
         queue = info["queue"]
         modes = state.get("verified_modes", [])
         verified = ["单实例"]
@@ -105,37 +135,42 @@ class SchedulerPanel:
             verified.append("共享并发")
         if "dual" in modes:
             verified.append("双实例")
-        summary = ["已验证模式 " + "、".join(verified)]
+        summary = [t("已验证模式 ", "Verified modes · ") + t("、", ", ").join(map(t.message, verified))]
         if "completed" in state and "failed" in state:
-            summary.append(f'本地累计完成 {state["completed"]}  失败 {state["failed"]}')
+            summary.append(t("本地累计完成 {}  失败 {}", "Local · {} completed, {} failed").format(
+                state["completed"], state["failed"]))
         remote = info.get("cloud") or {}
         if "remaining_seconds" in state and not state["paused"] and any(queue.values()) and state["remaining_seconds"] != 0:
-            summary.append("本地已提交任务预计剩余 " + duration(state["remaining_seconds"]))
+            summary.append(t("本地已提交任务预计剩余 ", "Estimated local time left · ") +
+                           t.message(duration(state["remaining_seconds"])))
         self.service.config(text="    ·    ".join(summary))
-        lines = [f'准备 {queue["preparing"]}    排队 {queue["queued"]}    运行 {queue["running"]}']
+        lines = [t("准备 {preparing}    排队 {queued}    运行 {running}",
+                   "Preparing {preparing}    Queued {queued}    Running {running}").format(**queue)]
         if remote:
-            key = "已配置" if remote.get("configured") else "未配置"
-            lines.append(f'其中云端 {remote.get("queued",0)+remote.get("running",0)} 份 · Token {key}')
+            key = t("已配置", "configured") if remote.get("configured") else t("未配置", "not set")
+            lines.append(t("其中云端 {} 份 · Token {}", "Cloud jobs {} · Token {}").format(
+                remote.get("queued", 0) + remote.get("running", 0), key))
         for worker in state["workers"]:
-            active = f'（{worker["active"]} 份）' if worker["active"] else ""
-            lines.append(f'实例 {worker["slot"]} {worker["state"]}{active}')
+            active = t("（{} 份）", " ({} active)").format(worker["active"]) if worker["active"] else ""
+            lines.append(t("实例", "Worker") + f' {worker["slot"]} {t.message(worker["state"])}{active}')
         reason = release_note(state) or state.get("reason")
         if reason:
-            lines.append(reason)
+            lines.append(t.message(reason))
         self.activity.config(text="    ·    ".join(lines))
 
     def configure(self):
+        t = self.language
         win = tk.Toplevel(self.root)
-        win.title("GPU 调度设置")
+        win.title(t("GPU 调度设置", "GPU scheduler settings"))
         win.transient(self.root)
         win.resizable(False, False)
         box = ttk.Frame(win, padding=20)
         box.pack()
         fields = {}
         for index, (name, label, low, high, step) in enumerate((
-            ("idle_seconds", "空闲卸载时间（秒）", 30, 3600, 30),
-            ("max_workers", "最大模型实例数", 1, 2, 1),
-            ("reserve_mib", "显存预留（MiB）", 4096, 16384, 512),
+            ("idle_seconds", t("空闲卸载时间（秒）", "Unload after idle (s)"), 30, 3600, 30),
+            ("max_workers", t("最大模型实例数", "Maximum model instances"), 1, 2, 1),
+            ("reserve_mib", t("显存预留（MiB）", "VRAM reserve (MiB)"), 4096, 16384, 512),
         )):
             ttk.Label(box, text=label).grid(row=index, column=0, sticky="w", pady=6)
             field = ttk.Spinbox(box, width=9, from_=low, to=high, increment=step)
@@ -149,25 +184,30 @@ class SchedulerPanel:
             for name, (field, label, low, high) in fields.items():
                 value = field.get().strip()
                 if not value.isdecimal() or len(value) > 5 or not low <= int(value) <= high:
-                    messagebox.showerror("参数无效", f"{label}需为 {low} 至 {high} 之间的整数。", parent=win)
+                    messagebox.showerror(t("参数无效", "Invalid setting"),
+                        t(f"{label}需为 {low} 至 {high} 之间的整数。",
+                          f"{label} must be a whole number between {low} and {high}."), parent=win)
                     field.focus_set()
                     return
                 options[name] = int(value)
             win.destroy()
             self.fetch("configure", **options)
 
-        ttk.Label(box, text=f'第二实例空闲 {self.state["secondary_idle_seconds"]} 秒后卸载。实际并发受显存和实测结果限制。',
-                  foreground="#536881").grid(row=3, column=0, columnspan=3, pady=12)
-        ttk.Button(box, text="取消", command=win.destroy).grid(row=4, column=1)
-        ttk.Button(box, text="应用", command=save, style="Run.TButton").grid(row=4, column=2)
+        note = t("第二实例空闲 {} 秒后卸载。实际并发受显存和实测结果限制。",
+                 "The second worker unloads after {} idle seconds. Available VRAM and benchmarks limit concurrency.")
+        ttk.Label(box, text=note.format(self.state["secondary_idle_seconds"]),
+                  foreground="#536881", wraplength=440).grid(row=3, column=0, columnspan=3, pady=12)
+        ttk.Button(box, text=t("取消", "Cancel"), command=win.destroy).grid(row=4, column=1)
+        ttk.Button(box, text=t("应用", "Apply"), command=save, style="Run.TButton").grid(row=4, column=2)
         win.bind("<Escape>", lambda _: win.destroy())
         win.grab_set()
 
 
-def main():
+def main(language=None):
     ctypes.windll.user32.SetProcessDPIAware()
+    choice = language or selected_language()
+    t = Language(choice)
     root = tk.Tk()
-    root.title("MinerU Local  •  论文识别")
     root.minsize(880, 550)
     root.configure(bg="#f3f6fa")
     style = ttk.Style(root)
@@ -182,71 +222,98 @@ def main():
     style.map("Run.TButton", background=[("active", "#125141"), ("disabled", "#849e9a")])
     body = ttk.Frame(root, padding=24)
     body.pack(expand=True, fill="both")
-    ttk.Label(body, text="论文识别", font=(font[0], 18, "bold")).pack(anchor="w")
-    ttk.Label(body, text="本地识别不上传文件。官方云端会发送 PDF 至 MinerU。GPU 调度仅控制本地推理。",
-              foreground="#536881").pack(anchor="w", pady=(4, 12))
-    SchedulerPanel(root, body)
+    header = ttk.Frame(body)
+    header.pack(fill="x")
+    heading = ttk.Label(header, font=(font[0], 18, "bold"))
+    heading.pack(side="left")
+    selector = ttk.Combobox(header, values=tuple(LANGUAGES.values()), state="readonly", width=12)
+    selector.current(list(LANGUAGES).index(choice))
+    selector.pack(side="right")
+    language_label = ttk.Label(header)
+    language_label.pack(side="right", padx=8)
+    description = ttk.Label(body, foreground="#536881", wraplength=825)
+    description.pack(anchor="w", pady=(4, 12))
+    panel = SchedulerPanel(root, body, t)
     bar = ttk.Frame(body)
     bar.pack(fill="x", pady=(0, 14))
-    rows, outputs = {}, {}
-    tier = tk.StringVar(value="本地 · 高精度  Advanced")
-    cloud_mode = "官方云端 · VLM"
-    status = tk.StringVar(value="添加论文或文件夹，完成后双击行可打开结果目录。")
-    progress = tk.StringVar(value="本批尚未开始")
+    rows, outputs, states = {}, {}, {}
+    status, progress = tk.StringVar(), tk.StringVar()
+    english = Language("en")
+
+    def show(var, zh, en):
+        var.labels = (zh, en)
+        var.set(t(zh, en))
+
+    def reset_progress():
+        show(progress, "本批尚未开始", "Batch not started")
 
     def add(paths):
         for path in documents(map(Path, paths)):
             if path not in rows:
-                rows[path] = tree.insert("", "end", values=(path.name, "待识别"))
-        status.set(f"已选择 {len(rows)} 份文档")
-        progress.set("本批尚未开始")
+                states[path] = "待识别"
+                rows[path] = tree.insert("", "end", values=(path.name, t.message(states[path])))
+        show(status, f"已选择 {len(rows)} 份文档", f"Selected documents · {len(rows)}")
+        reset_progress()
 
     def clear():
         tree.delete(*tree.get_children())
         rows.clear()
         outputs.clear()
-        status.set("已清空列表，磁盘文件保留。")
-        progress.set("本批尚未开始")
+        states.clear()
+        show(status, "已清空列表，磁盘文件保留。", "List cleared. Files on disk were kept.")
+        reset_progress()
 
     def set_token():
-        value = simpledialog.askstring("MinerU 官方精准解析 API",
-            "在 mineru.net/apiManage 创建 API Token。\n仅加密保存在当前 Windows 账户，留空取消。", show="*", parent=root)
+        value = simpledialog.askstring(t("MinerU 官方精准解析 API", "MinerU Precision API"),
+            t("在 mineru.net/apiManage 创建 API Token。\n仅加密保存在当前 Windows 账户，留空取消。",
+              "Create a token at mineru.net/apiManage.\nIt is encrypted for this Windows account. Leave blank to cancel."),
+            show="*", parent=root)
         if not value:
             return
         try:
             cloud.save_token(value)
         except (OSError, ValueError) as error:
-            messagebox.showerror("保存失败", str(error), parent=root)
+            messagebox.showerror(t("保存失败", "Could not save token"), t.message(str(error)), parent=root)
             return
-        status.set("官方 Token 已加密保存，首次云端请求时验证。")
+        show(status, "官方 Token 已加密保存，首次云端请求时验证。",
+             "Cloud token saved securely. The first cloud request will verify it.")
 
     def run():
         if not rows:
-            return messagebox.showinfo("论文识别", "请先添加文件或文件夹。")
-        remote = tier.get() == cloud_mode
+            return messagebox.showinfo(t("论文识别", "Paper recognition"),
+                                       t("请先添加文件或文件夹。", "Add files or a folder first."))
+        remote = tier.current() == 2
         if remote:
             if not cloud.configured():
                 set_token()
                 if not cloud.configured():
                     return
-            if not messagebox.askokcancel("确认使用 MinerU 官方云端",
-                    f"列表共 {len(rows)} 份。未命中云端缓存的 PDF 将发送到 mineru.net，可能消耗额度。\n"
-                    "CAJ 将先在本机转为 PDF。请确认有权上传列表中的所有文件。", parent=root):
+            if not messagebox.askokcancel(t("确认使用 MinerU 官方云端", "Confirm MinerU Cloud upload"),
+                    t(f"列表共 {len(rows)} 份。没有缓存的 PDF 将发送到 mineru.net，可能消耗额度。\n"
+                      "CAJ 将先在本机转为 PDF。请确认有权上传列表中的所有文件。",
+                      f"Selected documents · {len(rows)}. Uncached PDFs will be sent to mineru.net and may use your quota.\n"
+                      "CAJ files are converted to PDF locally. Confirm that you have permission to upload all listed files."),
+                    parent=root):
                 return
         for widget in bar.winfo_children():
             widget.state(["disabled"])
         outputs.clear()
         for path, row in rows.items():
-            tree.item(row, values=(path.name, "未提交"))
-        mode = "advanced" if remote else tier.get().split()[-1].lower()
-        status.set("正在连接本机服务，使用 MinerU 官方云端…" if remote else "正在连接本机服务，首次加载模型需要一些时间…")
+            states[path] = "未提交"
+            tree.item(row, values=(path.name, t.message(states[path])))
+        mode = "standard" if tier.current() == 1 else "advanced"
+        if remote:
+            show(status, "正在连接本机服务，使用 MinerU 官方云端…", "Connecting to the local service for MinerU Cloud…")
+        else:
+            show(status, "正在连接本机服务，首次加载模型需要一些时间…", "Connecting to the local service. Initial model loading can take a while…")
         failures = cached = 0
-        progress.set(f"本批进度 0 / {len(rows)}")
+        show(progress, f"本批进度 0 / {len(rows)}", f"Batch progress 0 / {len(rows)}")
 
         def report(path, text, markdown=None):
             nonlocal failures, cached
             row = rows[path]
-            tree.item(row, values=(path.name, text))
+            states[path] = text
+            tree.item(row, values=(path.name, t.message(text)))
             tree.see(row)
             if markdown:
                 outputs[row] = Path(markdown).parent
@@ -254,12 +321,12 @@ def main():
             elif text.startswith("失败"):
                 failures += 1
             finished = failures + len(outputs)
-            summary = f"本批进度 {finished} / {len(rows)}    成功 {len(outputs)}（复用 {cached}）    失败 {failures}"
-            progress.set(summary)
-            status.set(f"{text}    {path.name}")
+            show(progress, f"本批进度 {finished} / {len(rows)}    成功 {len(outputs)}（复用 {cached}）    失败 {failures}",
+                 f"Batch progress {finished} / {len(rows)}    Completed {len(outputs)} ({cached} reused)    Failed {failures}")
+            show(status, f"{text}    {path.name}", f"{english.message(text)}    {path.name}")
 
-        def finish(text):
-            status.set(text)
+        def finish(zh, en):
+            show(status, zh, en)
             for widget in bar.winfo_children():
                 widget.state(["!disabled"])
 
@@ -267,15 +334,16 @@ def main():
             try:
                 options = {"provider": "cloud"} if remote else {}
                 failed = batch(list(rows), mode, lambda *args: root.after(0, report, *args), **options)
-                text = f"共 {len(rows)} 份，成功 {len(rows)-failed} 份，失败 {failed} 份。双击打开结果目录。"
+                zh = f"共 {len(rows)} 份，成功 {len(rows)-failed} 份，失败 {failed} 份。双击打开结果目录。"
+                en = f"Completed {len(rows)-failed} of {len(rows)}, failed {failed}. Double-click to open a results folder."
             except Exception as exc:
-                text = str(exc)
-            root.after(0, finish, text)
+                zh, en = str(exc), english.message(str(exc))
+            root.after(0, finish, zh, en)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def choose_folder():
-        folder = filedialog.askdirectory()
+        folder = filedialog.askdirectory(title=t("添加文件夹", "Add folder"))
         if folder:
             add([folder])
 
@@ -285,28 +353,70 @@ def main():
         if folder and folder.is_dir():
             os.startfile(folder)
         elif row:
-            messagebox.showinfo("当前状态", tree.item(row, "values")[1])
+            messagebox.showinfo(t("当前状态", "Current status"), tree.item(row, "values")[1])
 
-    ttk.Button(bar, text="添加文件", command=lambda: add(filedialog.askopenfilenames(
-        filetypes=[("论文", "*.pdf *.caj")]))).pack(side="left")
-    ttk.Button(bar, text="添加文件夹", command=choose_folder).pack(side="left", padx=8)
-    ttk.Button(bar, text="清空列表", command=clear).pack(side="left")
-    ttk.Button(bar, text="云端 Token", command=set_token).pack(side="left", padx=8)
-    ttk.Button(bar, text="开始识别", command=run, style="Run.TButton").pack(side="right")
-    ttk.Combobox(bar, textvariable=tier, state="readonly", width=23,
-                 values=[tier.get(), "本地 · 均衡  Standard", cloud_mode]).pack(side="right", padx=8)
+    def choose_files():
+        add(filedialog.askopenfilenames(title=t("添加文件", "Add files"),
+                                       filetypes=[(t("论文", "Papers"), "*.pdf *.caj")]))
+
+    buttons = {}
+    for zh, en, action in (("添加文件", "Add files", choose_files), ("添加文件夹", "Add folder", choose_folder),
+                           ("清空列表", "Clear list", clear), ("云端 Token", "Cloud token", set_token),
+                           ("开始识别", "Start", run)):
+        button = ttk.Button(bar, text=t(zh, en), command=action, style="Run.TButton" if action is run else "TButton")
+        button.pack(side="right" if action is run else "left", padx=(0, 6))
+        buttons[zh, en] = button
+    tier = ttk.Combobox(bar, state="readonly", width=23)
+    tier.pack(side="right", padx=8)
     ttk.Label(body, textvariable=status, wraplength=825).pack(side="bottom", anchor="w", pady=(5, 0))
     ttk.Label(body, textvariable=progress, foreground="#176856").pack(side="bottom", anchor="w", pady=(14, 0))
     tree = ttk.Treeview(body, columns=("file", "state"), show="headings", height=7)
-    for col, title, width in (("file", "文档", 385), ("state", "进度与结果", 410)):
-        tree.heading(col, text=title, anchor="w")
-        tree.column(col, width=width)
+    tree.column("file", width=385)
+    tree.column("state", width=410)
     scroll = ttk.Scrollbar(body, command=tree.yview)
     scroll.pack(side="right", fill="y")
     tree.configure(yscrollcommand=scroll.set)
     tree.pack(fill="both", expand=True)
     tree.bind("<Double-1>", open_folder)
     tree.bind("<Return>", open_folder)
+
+    def render(index):
+        root.title("Zotero MinerU  •  " + t("论文识别", "Paper recognition"))
+        heading.config(text=t("论文识别", "Paper recognition"))
+        language_label.config(text=t("语言", "Language"))
+        description.config(text=t("本地识别不上传文件。官方云端会发送 PDF 至 MinerU。GPU 调度仅控制本地推理。",
+            "Local processing keeps files on this PC. Cloud mode sends PDFs to MinerU. GPU controls apply only to local processing."))
+        for labels, button in buttons.items():
+            button.config(text=t(*labels))
+        tier.config(values=t(("本地 · 高精度  Advanced", "本地 · 均衡  Standard", "官方云端 · VLM"),
+                             ("Local · Advanced", "Local · Standard", "MinerU Cloud · VLM")))
+        tier.current(index)
+        tree.heading("file", text=t("文档", "Document"), anchor="w")
+        tree.heading("state", text=t("进度与结果", "Progress and results"), anchor="w")
+        for path, row in rows.items():
+            tree.item(row, values=(path.name, t.message(states[path])))
+        for var in (status, progress):
+            var.set(t(*var.labels))
+
+    def switch_language(event):
+        nonlocal choice
+        selected = list(LANGUAGES)[selector.current()]
+        try:
+            save_language(selected)
+        except OSError as exc:
+            selector.current(list(LANGUAGES).index(choice))
+            messagebox.showerror(t("保存失败", "Could not save language"), str(exc), parent=root)
+            return
+        choice = selected
+        t.code = Language(choice).code
+        panel.refresh_language()
+        render(tier.current())
+
+    show(status, "添加论文或文件夹，完成后双击行可打开结果目录。",
+         "Add papers or a folder. Double-click a completed row to open its results folder.")
+    reset_progress()
+    render(0)
+    selector.bind("<<ComboboxSelected>>", switch_language)
     root.mainloop()
 
 

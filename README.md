@@ -1,6 +1,6 @@
 # Zotero MinerU
 
-**English** · [简体中文](README.zh-CN.md) · [Download the Zotero extension](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi) · [Upstream projects](REFERENCES.md)
+**English** · [Simplified Chinese](README.zh-CN.md) · [Download the Zotero extension](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) · [Upstream projects](REFERENCES.md)
 
 Turn papers from a Zotero 10 personal library into Markdown with LaTeX, tables, and figures. Select a single attachment or a collection, process it on a local NVIDIA GPU or explicitly choose the MinerU cloud API, then export the results or send selected sources to **Gemini Notebook**.
 
@@ -8,15 +8,15 @@ The Zotero extension uses the local Windows service in this repository for recog
 
 ## Where to find settings
 
-In Zotero for Windows, open **Edit → Settings → MinerU**. The shortcut **Tools → MinerU 与 Gemini Notebook 设置…** opens the same pane. The extension UI is currently in Simplified Chinese.
+In Zotero for Windows, open **Edit → Settings → MinerU** or **Tools → MinerU and Gemini Notebook Settings…**. Under **Language**, choose **Follow Zotero**, **English**, or **Simplified Chinese**. The settings page, menus and upload dialog use this preference. In the standalone app, use the language selector in the upper-right corner. The two choices are independent.
 
 | Section | What to set |
 | --- | --- |
-| MinerU 本地识别 | Check the service, select Advanced or Standard, set GPU idle timeout and VRAM reserve. Local quality changes take effect immediately. Click 应用调度 to apply resource limits. |
-| MinerU 官方云端 | Enter a MinerU Precision API token and click 保存 Token. The running service saves it through Windows DPAPI under your current account. The panel never retrieves the saved value. |
-| Gemini Notebook | Detect or choose `nlm.exe`, enter an optional CLI profile, select Markdown or PDF, then click 保存设置. 登录 Google 账号 opens the CLI login flow. 测试连接 lists notebooks and displays the count without submitting documents. |
+| Local MinerU | Check the service, select Advanced or Standard, set GPU idle timeout and VRAM reserve. Local quality changes take effect immediately. Click **Apply Settings** to apply resource limits. |
+| MinerU Cloud | Enter a MinerU Precision API token and click **Save Token**. The running service saves it through Windows DPAPI under your current account. The panel never retrieves the saved value. |
+| Gemini Notebook | Detect or choose `nlm.exe`, enter an optional CLI profile, select Markdown or PDF, then click **Save Settings**. **Sign in to Google** starts the CLI login flow. **Test Connection** lists notebooks and displays the count without submitting documents. |
 
-If the pane is missing, check that **MinerU Local 1.7.0** or later is enabled in the plugin manager. If the service is offline, run `start.cmd`. A token is only needed for cloud recognition.
+If the pane is missing, check that **Zotero MinerU 1.8.0** or later is enabled in the plugin manager. If the service is offline, run `start.cmd`. A token is only needed for cloud recognition.
 
 ## Install
 
@@ -31,7 +31,13 @@ The tested configuration uses Windows 11 x64, Zotero 10.0.11, Python 3.12, a CUD
 ```
 
 3. Check [local service status](http://127.0.0.1:18765/health). Keep the server running while using recognition. It does not register a startup service.
-4. In **Tools → Plugins → gear → Install Plugin From File**, choose the [release XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi) or the freshly built `dist/mineru-local.xpi`. Install future releases manually.
+4. In **Tools → Plugins → gear → Install Plugin From File**, choose the [release XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) or the freshly built `dist/zotero-mineru.xpi`. The extension keeps its original internal ID so an upgrade preserves settings and attachment links.
+
+### Automatic updates from GitHub
+
+If you are on 1.7.0 or earlier, install [zotero-mineru.xpi](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) once. Those builds do not know the GitHub update address. From 1.8.0 onward, Zotero checks the [update feed](https://raw.githubusercontent.com/linyang78/zotero-mineru/main/updates.json) and verifies the SHA-256 digest of the versioned GitHub Release asset. Enable **Update Plugins Automatically** in the plugin manager or use **Check for Updates** to check manually. This updates the XPI only. The Python service, models, GPU settings, CLI and desktop app are managed separately.
+
+For maintainers, bump the version in `zotero/manifest.json`, run `python zotero/build.py --release`, test the package, and upload `dist/zotero-mineru.xpi` to the matching `vX.Y.Z` release. Publish the matching `updates.json` on the default branch. Never replace an existing version's asset in place.
 
 ### Optional Gemini Notebook integration
 
@@ -49,10 +55,10 @@ Complete Google authentication in your own browser. Existing users can keep thei
 
 | Command in Zotero | Behavior |
 | --- | --- |
-| MinerU 识别 PDF / CAJ（本地，跳过已有） | Parse local files with GPU inference. The default is Advanced. The extension supports parent items, individual attachments, multi-selection, and Ctrl+A. |
-| MinerU 官方云端识别 PDF / CAJ… | Review the upload list. On confirmation, send uncached PDFs to [MinerU's official VLM API](https://mineru.net/apiManage/docs). CAJ is first converted to PDF locally. The provider limits each input to 200 MB and 200 pages. |
-| MinerU 导出 Markdown 和图片… | Copy the Markdown and its images to a directory per paper. Repeated exports use unique names. The service can be offline. |
-| MinerU 上传到 Gemini Notebook… | Search and choose one destination, verify the selected files and format, then click 上传. You can stop pending uploads. Missing Markdown can be generated locally after confirmation. |
+| MinerU: Parse PDF / CAJ Locally (Skip Existing) | Parse local files with GPU inference. The default is Advanced. The extension supports parent items, individual attachments, multi-selection, and Ctrl+A. |
+| MinerU: Parse PDF / CAJ in the Cloud… | Review the upload list. On confirmation, send uncached PDFs to [MinerU's official VLM API](https://mineru.net/apiManage/docs). CAJ is first converted to PDF locally. The provider limits each input to 200 MB and 200 pages. |
+| MinerU: Export Markdown and Images… | Copy the Markdown and its images to a directory per paper. Repeated exports use unique names. The service can be offline. |
+| MinerU: Upload to Gemini Notebook… | Search and choose one destination, verify the selected files and format, then click **Upload**. You can stop pending uploads. Missing Markdown can be generated locally after confirmation. |
 
 Each source gets a linked Markdown attachment. Standalone sources use related items. Local Advanced and cloud VLM reuse the same output. Switching modes does not reprocess an already linked paper. The local Standard tier retains a separate service cache for comparison. Group libraries do not support Zotero linked-file attachments.
 
@@ -82,7 +88,7 @@ The service binds to `127.0.0.1:18765`. Keep the local access token, cloud crede
 .\.venv\Scripts\python.exe zotero/qa.py transport
 ```
 
-The Zotero tests use isolated profiles. Transport tests require the tested CLI installed under uv's Windows tool directory. They use a loopback HTTP fixture and a local replacement for the cloud client. No live Google login or external document upload is required. Additional Chinese guides cover [Zotero](zotero/README.md), [cloud processing](docs/cloud.md), [the desktop app](docs/desktop.md), [GPU calibration](docs/scheduler-1.5.md), [CAJ conversion](docs/caj.md) and [Agentero](agentero/README.md).
+The Zotero tests use isolated profiles. Transport tests require the tested CLI installed under uv's Windows tool directory. They use a loopback HTTP fixture and a local replacement for the cloud client. No live Google login or external document upload is required by these tests. See the [1.8.0 validation report](docs/validation-1.8.md) for the separate live API check and GPU scheduling measurements. Additional Chinese guides cover [Zotero](zotero/README.md), [cloud processing](docs/cloud.md), [the desktop app](docs/desktop.md), [GPU calibration](docs/scheduler-1.5.md), [CAJ conversion](docs/caj.md) and [Agentero](agentero/README.md).
 
 ## Credits
 

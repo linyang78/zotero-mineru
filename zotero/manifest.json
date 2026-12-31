@@ -1,12 +1,12 @@
 {
   "manifest_version": 2,
-  "name": "MinerU Local",
-  "version": "1.7.0",
-  "description": "本地或按需使用 MinerU 官方云端识别 PDF / CAJ，关联和导出 Markdown，批量上传到 Gemini Notebook。",
+  "name": "Zotero MinerU",
+  "version": "1.8.0",
+  "description": "Parse PDF and CAJ files locally or in MinerU Cloud, export Markdown and images, and upload selected papers to Gemini Notebook.",
   "applications": {
     "zotero": {
       "id": "mineru-local@local.zotero",
-      "update_url": "https://mineru-local.invalid/updates.json",
+      "update_url": "https://raw.githubusercontent.com/linyang78/zotero-mineru/main/updates.json",
       "strict_min_version": "10.0",
       "strict_max_version": "10.*"
     }

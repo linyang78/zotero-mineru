@@ -14,43 +14,51 @@
     #mu-prefs .primary { color: white; background: #145eac; border: 1px solid #145eac; }
     #mu-prefs button:disabled { opacity: .6; }
   </style>
+  <div class="row">
+    <label for="mu-language" data-en="Language">语言</label>
+    <select id="mu-language">
+      <option value="auto" data-en="Follow Zotero">跟随 Zotero</option>
+      <option value="en" lang="en">English</option>
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+    </select>
+  </div>
   <section>
-    <h2>MinerU 本地识别</h2>
-    <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh">检查服务</button>
-      <label for="mu-tier">默认精度</label>
-      <select id="mu-tier"><option value="advanced">高精度 Advanced</option><option value="standard">均衡 Standard</option></select>
+    <h2 data-en="Local MinerU">MinerU 本地识别</h2>
+    <div class="row"><code>127.0.0.1:18765</code><button id="mu-refresh" data-en="Check Service">检查服务</button>
+      <label for="mu-tier" data-en="Default quality">默认精度</label>
+      <select id="mu-tier"><option value="advanced" data-en="Advanced">高精度 Advanced</option><option value="standard" data-en="Standard">均衡 Standard</option></select>
     </div>
-    <p id="mu-health" role="status">正在检查本机服务…</p>
+    <p id="mu-health" role="status" data-en="Checking the local service…">正在检查本机服务…</p>
     <div class="row">
-      <label for="mu-idle">空闲卸载（秒）</label><input type="number" id="mu-idle" min="30" max="3600" disabled="disabled"/>
-      <label for="mu-reserve">预留显存（MiB）</label><input type="number" id="mu-reserve" min="4096" max="16384" disabled="disabled"/>
-      <button id="mu-apply" disabled="disabled">应用调度</button>
+      <label for="mu-idle" data-en="Unload after (s)">空闲卸载（秒）</label><input type="number" id="mu-idle" min="30" max="3600" disabled="disabled"/>
+      <label for="mu-reserve" data-en="Reserve VRAM (MiB)">预留显存（MiB）</label><input type="number" id="mu-reserve" min="4096" max="16384" disabled="disabled"/>
+      <button id="mu-apply" disabled="disabled" data-en="Apply Settings">应用调度</button>
     </div>
-    <p>调度设置对本机所有客户端生效。右键选择本地识别时不会上传文档。</p>
+    <p data-en="Scheduling applies to all local clients. Local parsing keeps your documents on this computer.">调度设置对本机所有客户端生效。右键选择本地识别时不会上传文档。</p>
   </section>
   <section>
-    <h2>MinerU 官方云端</h2>
-    <p>仅右键选择官方云端并确认后才会上传文件。Token 由本机服务用当前 Windows 账户加密保存。</p>
+    <h2 data-en="MinerU Cloud">MinerU 官方云端</h2>
+    <p data-en="Cloud parsing requires your confirmation before uploading files. The local service encrypts the token under your Windows account.">仅右键选择官方云端并确认后才会上传文件。Token 由本机服务用当前 Windows 账户加密保存。</p>
     <div class="row">
-      <input type="password" id="mu-token" class="grow" placeholder="输入新的官方 API Token" aria-label="官方 API Token" autocomplete="off"/>
-      <button class="primary" id="mu-save-token">保存 Token</button><button id="mu-api">申请 Token</button>
+      <input type="password" id="mu-token" class="grow" placeholder="输入新的官方 API Token" data-en-placeholder="Enter a new MinerU API token" aria-label="官方 API Token" data-en-label="MinerU API token" autocomplete="off"/>
+      <button class="primary" id="mu-save-token" data-en="Save Token">保存 Token</button><button id="mu-api" data-en="Get Token">申请 Token</button>
     </div>
     <p id="mu-cloud" role="status"></p>
   </section>
   <section>
     <h2>Gemini Notebook</h2>
-    <p>通过 Gemini Notebook CLI 连接 Google 账号。登录时请在浏览器中自行完成验证。</p>
+    <p data-en="Connect your Google account through Gemini Notebook CLI. Complete sign-in in your browser.">通过 Gemini Notebook CLI 连接 Google 账号。登录时请在浏览器中自行完成验证。</p>
     <div class="row">
-      <label for="mu-path">nlm.exe</label><input id="mu-path" class="grow" placeholder="自动查找" readonly="readonly"/>
-      <button id="mu-browse">选择程序…</button><button id="mu-auto">自动查找</button>
+      <label for="mu-path">nlm.exe</label><input id="mu-path" class="grow" placeholder="自动查找" data-en-placeholder="Auto-detect" readonly="readonly"/>
+      <button id="mu-browse" data-en="Browse…">选择程序…</button><button id="mu-auto" data-en="Auto-detect">自动查找</button>
     </div>
     <div class="row">
-      <label for="mu-profile">CLI 配置名</label><input id="mu-profile" class="grow" placeholder="留空使用默认账号" autocomplete="off"/>
-      <label for="mu-format">默认格式</label>
-      <select id="mu-format"><option value="md">Markdown</option><option value="pdf">原始 PDF</option></select>
+      <label for="mu-profile" data-en="CLI profile">CLI 配置名</label><input id="mu-profile" class="grow" placeholder="留空使用默认账号" data-en-placeholder="Leave blank for the default profile" autocomplete="off"/>
+      <label for="mu-format" data-en="Default format">默认格式</label>
+      <select id="mu-format"><option value="md">Markdown</option><option value="pdf" data-en="Original PDF">原始 PDF</option></select>
     </div>
-    <div class="row"><button id="mu-save">保存设置</button><button id="mu-login">登录 Google 账号</button>
-      <button id="mu-check" class="primary">测试连接</button><button id="mu-help">CLI 项目与安装说明</button></div>
-    <p id="mu-result" role="status">测试连接仅读取笔记本列表，不会提交文件。</p>
+    <div class="row"><button id="mu-save" data-en="Save Settings">保存设置</button><button id="mu-login" data-en="Sign in to Google">登录 Google 账号</button>
+      <button id="mu-check" class="primary" data-en="Test Connection">测试连接</button><button id="mu-help" data-en="CLI Project and Setup">CLI 项目与安装说明</button></div>
+    <p id="mu-result" role="status" data-en="Testing the connection only reads your list of notebooks. It does not upload files.">测试连接仅读取笔记本列表，不会提交文件。</p>
   </section>
 </div>

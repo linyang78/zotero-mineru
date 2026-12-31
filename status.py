@@ -18,13 +18,13 @@ def service_build():
 def describe(data):
     if data.get("engine") != "lmdeploy" or data.get("status") not in ("ok", "stopping"):
         raise ValueError("端口响应不属于预期的 MinerU 服务。")
-    lines = [f'MinerU Local  ·  {data["gpu"]}  ·  LMDeploy']
+    lines = [f'Zotero MinerU  ·  {data["gpu"]}  ·  LMDeploy']
     if "queue" not in data:
         return lines + ["旧版服务在线，无法确认队列是否空闲或已加载哪个版本。"]
     q = data["queue"]
     cloud = data.get("cloud")
     if cloud:
-        key = "已配置，未验证有效性" if cloud["configured"] else "未配置"
+        key = "已配置（状态查询不调用云端）" if cloud["configured"] else "未配置"
         lines.append(f'官方云端 VLM  ·  Token {key}  ·  云端排队 {cloud["queued"]}  ·  云端运行 {cloud["running"]}')
     state = "正在停止" if data["status"] == "stopping" else ("空闲" if data["idle"] else "忙碌")
     version = "与项目一致" if data["build"] == service_build() else "与项目不同，请在空闲时重启"

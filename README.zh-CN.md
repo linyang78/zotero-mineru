@@ -1,14 +1,16 @@
 # Zotero MinerU
 
-[English](README.md) · **简体中文** · [下载 Zotero 插件](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi) · [上游项目及许可](REFERENCES.md)
+[English](README.md) · **简体中文** · [下载 Zotero 插件](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi) · [上游项目及许可](REFERENCES.md)
 
 Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接口。默认用 [MinerU](https://github.com/opendatalab/MinerU) 在本机以 Advanced 档识别 PDF 和 CAJ。也可逐批选择 MinerU 官方云端 VLM。插件另提供独立的 Google Gemini Notebook 上传操作。
 
 ## 首次使用与设置
 
-先在 Windows 上[部署本机服务](#从源码部署)，然后安装 [1.7.0 或更新的 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi)。仅使用已存在的 Markdown 或 PDF 上传至 Gemini Notebook 时，可以只安装插件和 CLI。
+先在 Windows 上[部署本机服务](#从源码部署)，然后安装 [1.8.0 或更新的 XPI](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。仅使用已存在的 Markdown 或 PDF 上传至 Gemini Notebook 时，可以只安装插件和 CLI。
 
 在 Zotero 中打开 **编辑 → 设置 → MinerU**，也可以点击 **工具 → MinerU 与 Gemini Notebook 设置…** 直接进入同一页。
+
+从 1.8.0 起，在页面顶部的 **语言** 中选择跟随 Zotero、简体中文或 English。独立桌面窗口可在右上角单独切换语言。扩展内部 ID 保持不变，直接安装新版可保留旧配置和已有附件。
 
 | 设置区域 | 可用操作 |
 | --- | --- |
@@ -16,7 +18,7 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 | MinerU 官方云端 | 申请或更新官方 API Token。点「保存 Token」后由本机服务使用 Windows DPAPI 加密。仅云端识别需要此项。 |
 | Gemini Notebook | 自动查找或选择 nlm.exe、填写可选配置名、选择默认上传格式。可点「登录 Google 账号」后在浏览器中自行登录，再点「测试连接」查看可用笔记本数量。 |
 
-找不到入口时，先检查插件管理器中的 MinerU Local 版本。服务未启动时，可在项目目录双击 `start.cmd`。新安装的 CLI 若尚未出现在 Zotero 的 PATH 中，可用「选择程序…」手动指定。
+找不到入口时，先检查插件管理器中的 Zotero MinerU 版本。服务未启动时，可在项目目录双击 `start.cmd`。新安装的 CLI 若尚未出现在 Zotero 的 PATH 中，可用「选择程序…」手动指定。
 
 ## 日常使用
 
@@ -38,7 +40,9 @@ Windows 论文识别服务，带 Zotero 10 插件、独立界面和 Agentero 接
 
 ### 更新与只读检查
 
-发布页的插件包为 [mineru-local.xpi](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi)。在 Zotero 插件管理器中选择该文件即可更新。从源码构建时使用 `python zotero/build.py` 新生成的 `dist/mineru-local.xpi`。之前生成的未带版本号的包可能仍是旧版。见 [GPU 调度实测](docs/scheduler-1.5.md)。
+发布页的插件包为 [zotero-mineru.xpi](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。在 Zotero 插件管理器中选择该文件即可更新。从源码构建时使用 `python zotero/build.py` 新生成的 `dist/zotero-mineru.xpi`。1.7.0 及更早版本没有 GitHub 更新地址，需要手动安装这一次。
+
+从 1.8.0 开始，插件使用 Zotero 原生更新机制，读取 [GitHub 版本清单](https://raw.githubusercontent.com/linyang78/zotero-mineru/main/updates.json)，从对应的 GitHub Release 下载 XPI 并核验 SHA-256。请在 **工具 → 插件 → 齿轮** 打开「自动更新插件」，也可点击「检查更新」。自动更新只替换 Zotero 插件，不修改后台服务、GPU 设置、模型和 Gemini Notebook CLI。见 [GPU 调度实测](docs/scheduler-1.5.md)。
 
 新版状态窗口显示准备中的提交数、排队数、正在识别的任务数、启动时间和服务代码指纹。准备中的请求可能是同一文档，不能把这三个数相加当作论文总数。队列位置从 1 开始，正在识别的文档单独计数。Zotero 和独立客户端均显示排队位置。
 
@@ -93,7 +97,7 @@ Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确�
 | 12 页英文论文 | 13.66 秒 | 8.45 秒 | 两档都保留了 1–24 号公式 |
 | 15 页双栏公式密集论文 | 24.08 秒 | 33.47 秒 | Advanced 保留 1–43 号。Standard 重复了 39 号，41 号出现大量重复间距指令 |
 
-默认选 Advanced。另两篇 9 页、12 页论文分别为服务重启后的首次解析，耗时 42.88 秒、56.72 秒。不同文档的表格、图中文字和公式复杂度差别很大，不能用单一页速推算整库。测试覆盖 4 篇完整论文共 48 页，另抽取中文学位论文第 28–30 页并测试一份合成 CAJ。没有实测用户真实 CAJ，HN、C8 等格式能力详见 [CAJ 说明](docs/caj.md)。
+默认选 Advanced。另两篇 9 页、12 页论文分别为服务重启后的首次解析，耗时 42.88 秒、56.72 秒。不同文档的表格、图中文字和公式复杂度差别很大，不能用单一页速推算整库。测试覆盖 4 篇完整论文共 48 页，另抽取中文学位论文第 28–30 页并测试一份合成 CAJ。1.8.0 的真实 CAJ、官方 API 和调度检查详见[验证记录](docs/validation-1.8.md)，HN、C8 等格式能力详见 [CAJ 说明](docs/caj.md)。
 
 - 对照了 15 页样本第 4 页的矩阵、分式、角度符号和横线。矩阵的主对角项和相位正负号正确，正文中有一个下标被写成普通字母。公式编号齐全不代表符号全对，科研引用请对照原文。
 - 两轮 Advanced 的公式分块数为 94、88，差异集中在第 7 页。两次编号均完整。Agentero 隔离库均验证了坐标和 ZIP 资源，未对真实库执行清除或迁移。
@@ -111,7 +115,7 @@ Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确�
 
 - 脚本创建 Python 3.12 独立环境，安装 MinerU 4.5.6、PyTorch 2.12.1+cu130 和 LMDeploy 0.18.0。TurboMind 的 Windows 二进制还需要 CUDA 12 运行库，已在项目环境内单独加载。不会切换系统 CUDA。
 - 模型下载子进程禁用代理，使用 Hugging Face 的 [VLM 原始权重](https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B) 和 [Torch 小模型](https://huggingface.co/opendatalab/MinerU-4.5_models_torch)，完成后调用官方校验。Standard 和 Advanced 共用权重。下载中断后可运行 `.\.venv\Scripts\python.exe download.py` 补齐。参见[上游档位说明](https://opendatalab.github.io/MinerU/zh/usage/tiers/)。
-- 在 Zotero 的 **工具 → 插件 → 齿轮 → 从文件安装插件** 中选 `dist/mineru-local.xpi`。如只需打包，运行 `python zotero/build.py`。
+- 在 Zotero 的 **工具 → 插件 → 齿轮 → 从文件安装插件** 中选 `dist/zotero-mineru.xpi`。如只需打包，运行 `python zotero/build.py`。
 - 服务只绑定 127.0.0.1。除健康检查外需要用户主目录下的 `.mineru-local/token`。不要上传令牌、Agentero 配置备份、.work、.local、模型及识别结果。使用的上游依赖与模型各自遵循原许可。
 
 ## 存储和检查
@@ -128,6 +132,10 @@ Windows 11、Core Ultra 9 285K、128 GB 内存、RTX 5090 32 GB。GPU 日志确�
 
 最后两步需要运行中的服务，Agentero 测试还需要其 CLI 和含公式、图片的 Advanced 缓存。使用临时文库，原始 PDF 只读。只提交 Git 跟踪的源码与文档，避免把工作区整体打包公开。
 
+
+## 1.8.0 调度回归
+
+已修复大任务退出后历史峰值阻碍冷启动、显存压力下未优先回收空闲主实例，以及共享并发转双实例时误派第三篇任务的问题。20 轮受控压力测试共提交 10,240 次请求，600 项检查通过。另用真实 RTX 5090 跑了两轮各 22 页的合成批次，资源较紧时保持单文档，余量充足时开启共享并发。详细条件和验证范围见 [1.8.0 测试报告](docs/validation-1.8.md)。
 
 ## 项目引用
 

@@ -233,7 +233,7 @@ class BatchTest(unittest.TestCase):
         mocks["threading"].Thread.side_effect = lambda target, daemon: Mock(start=target)
         tree = mocks["ttk"].Treeview.return_value
         tree.insert.return_value = tree.focus.return_value = "row"
-        desktop.main()
+        desktop.main(language="zh")
         commands = {call.kwargs["text"]: call.kwargs["command"]
                     for call in mocks["ttk"].Button.call_args_list}
         activate = tree.bind.call_args.args[1]

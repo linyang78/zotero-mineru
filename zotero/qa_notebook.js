@@ -30,11 +30,11 @@ async function qaNotebook(window, root, check) {
     list = result;
     respond = () => ({ source_id: 'ok' });
     pending = showNotebook(window, items).catch(e => { error = e; });
-    await until(() => error || el('status') && !el('status').textContent.includes('正在获取'));
+    await until(() => error || el('status') && !/正在获取|Loading notebooks/.test(el('status').textContent));
   }
   const send = async () => {
     el('upload').click();
-    await until(() => el('cancel')?.textContent === '关闭');
+    await until(() => ['关闭', 'Close'].includes(el('cancel')?.textContent));
   };
   async function linkedFile(name) {
     const file = PathUtils.join(root, name);
@@ -174,8 +174,21 @@ async function qaNotebook(window, root, check) {
     await send();
     check(calls.length === 1 && calls[0][2] === many[119].id && calls[0][4] === latePath,
       'N25', '单选 Markdown 后搜索并上传到第 120 个合成目标');
+    Zotero.Prefs.set('mineruLocal.language', 'en');
+    await open([lateMD]);
+    check(el('heading').textContent === 'Upload to Gemini Notebook' && el('search').placeholder === 'Search notebooks'
+      && el('list').getAttribute('aria-label') === 'Destination notebook' && el('cancel').textContent === 'Cancel'
+      && el('list').options[0].textContent.includes(title) && el('list').options[0].textContent.includes('7 sources')
+      && el('upload').disabled && el('note').textContent.includes('Google'),
+      'N26', '英文上传框和授权提示翻译，笔记本原始中文标题不变');
+    change('list', other);
+    check(el('upload').textContent === 'Upload 1 file' && !el('upload').disabled, 'N27', '英文上传数量与选择一致');
+    await send();
+    check(el('upload').textContent === 'Open Notebook' && el('status').textContent === 'Uploaded 1, failed 0, not uploaded 0'
+      && calls.length === 1 && calls[0][2] === other, 'N28', '英文模拟上传摘要及目标校验');
   }
   finally {
+    Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
     await close();
     nlm = saved.nlm;
     credentials = saved.credentials;

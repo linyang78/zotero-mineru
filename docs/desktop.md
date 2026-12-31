@@ -1,5 +1,13 @@
 # 桌面与命令行调度
 
+## Language / 语言
+
+Open `desktop.cmd` and use **Language** in the upper-right corner. **System** follows your Windows display language, choosing Simplified Chinese for Chinese locales and English otherwise. You can explicitly choose **English** or **简体中文**. Switching languages preserves the selected files, processing mode and results. This setting only affects the desktop app. The CLI and Zotero have independent interfaces.
+
+双击 `desktop.cmd`，通过右上角 **语言** 选择 **System**、**简体中文** 或 **English**。默认按 Windows 显示语言选择，中文系统用简体中文，其他系统用英文。切换立即生效，保留已选文件、识别模式和结果。偏好保存在当前账户的 `%USERPROFILE%\.mineru-local\desktop-language`，不影响 Zotero 或命令行。文件名、系统对话框及第三方错误原文可能仍使用原语言。
+
+## 服务状态
+
 双击根目录的 `desktop.cmd` 打开界面。顶部每 2.5 秒检查本机服务，显示版本、当前模式、工作进程、显存及调度原因。只查看状态、修改参数或发出调度指令不会启动服务。点击「开始识别」时若服务未运行，客户端会尝试启动。
 
 ## 为仿真或训练让出 GPU

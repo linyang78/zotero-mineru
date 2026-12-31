@@ -95,6 +95,7 @@ async function smoke() {
     throw new Error('Expected isolated test library and profile');
   }
   if (!menuID) throw new Error('Menu registration failed');
+  Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
   const realNlm = nlm;
   nlm = async () => { throw new Error('Only mock uploads are allowed'); };
   if (fixture.readNotebooks) {

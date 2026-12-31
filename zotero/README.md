@@ -1,15 +1,17 @@
-# MinerU Local · Zotero 10 插件
+# Zotero MinerU · Zotero 10 插件
 
-在 Windows 个人文库中右键识别论文，导出 Markdown 和配图，或将选中的文件批量上传到 Gemini Notebook。插件使用 Zotero 原生菜单，适用于 Zotero 10，已在 10.0.11 上验证。
+在 Windows 个人文库中右键识别论文，导出 Markdown 和配图，或将选中的文件批量上传到 Gemini Notebook。插件使用 Zotero 原生菜单，适用于 Zotero 10，已在 10.0.12 上验证。
 
 ## 设置在哪里
 
 **工具 → MinerU 与 Gemini Notebook 设置…** 或 **编辑 → 设置 → MinerU**。这两个入口都从 1.7.0 起提供。设置页支持本地精度、显存、空闲卸载、官方 Token、CLI 路径和配置名、登录、连接检查、默认上传格式。
 
+从 1.8.0 起，设置页顶部的 **语言 / Language** 提供「跟随 Zotero / Follow Zotero」「简体中文」和「English」。默认跟随 Zotero，中文界面使用简体中文，其余语言使用英文。选择后自动保存，当前设置页立即切换。重新打开工具或右键菜单、上传窗口即可看到所选语言。切换时不会改动未保存的输入、文档和笔记本名称。服务返回的已知状态、排队原因和错误会翻译，未收录的第三方诊断保留原文。
+
 ## 安装与使用
 
 1. 按[项目说明](../README.zh-CN.md)部署模型，运行项目根目录的 `start.cmd`。服务就绪后，[本机状态页](http://127.0.0.1:18765/health)应显示 `"status":"ok"`。
-2. 在 Zotero 的 **工具 → 插件** 中，点击齿轮，选择 **从文件安装插件**，打开[发布包](https://github.com/linyang78/zotero-mineru/releases/latest/download/mineru-local.xpi)。自行按下文打包时使用生成的 `dist/mineru-local.xpi`。
+2. 在 Zotero 的 **工具 → 插件** 中，点击齿轮，选择 **从文件安装插件**，打开[发布包](https://github.com/linyang78/zotero-mineru/releases/latest/download/zotero-mineru.xpi)。自行按下文打包时使用生成的 `dist/zotero-mineru.xpi`。旧版本升级时直接选择新包，插件 ID 与用户偏好沿用原值。
 3. 在个人文库里选中论文条目或 PDF、CAJ 附件，右键选 **MinerU 识别 PDF / CAJ（本地，跳过已有）**。要处理整个分类，可在列表中按 `Ctrl+A`。右键菜单较长时，Zotero 会把插件命令收进子菜单。
 4. 在原条目下双击标题以 `MinerU Markdown [附件键]` 开头的链接即可打开本机文件。独立附件没有父条目时，插件会将 Markdown 加到相同分类，并在两个附件间建立关联。
 5. 右键选 **MinerU 导出 Markdown 和图片…**，再选择目标文件夹。既可选父条目，也可单选来源附件或生成的 Markdown。每份结果独占一个目录，含以来源文件命名的 `.md` 和原有的 `images/`。重复导出会创建带编号的新目录，已有文件不会被覆盖。导出不要求服务在线。
@@ -45,17 +47,18 @@
 
 ## 本地打包与验证
 
-最新版的隔离测试会打开临时 Zotero 文库。回环模式还检查工具菜单、实际设置页、Token 输入清空、调度参数和模拟 CLI 配置。
+最新版的隔离测试会打开临时 Zotero 文库。回环模式还检查工具菜单、实际设置页、语言切换、Token 输入清空、调度参数和模拟 CLI 配置。
 
-在仓库根目录运行以下命令。只需 Python 标准库。本地包使用保留的 `.invalid` 更新地址来满足 Zotero 10 的清单要求，新版本请手动安装。
+在仓库根目录运行以下命令。1.8.0 开始支持 Zotero 原生 GitHub 自动更新。旧版需要手动安装一次新版 XPI。维护者使用 `python zotero/build.py --release` 生成与安装包摘要匹配的 updates.json。
 
 ```powershell
 python zotero/build.py
 python zotero/test.py
 python zotero/test.py 'D:\论文\示例.pdf'
 python zotero/qa.py offline
+python zotero/qa.py transport
 ```
 
 第二个命令在 `.work/zotero-*/` 下生成独立的临时配置和数据库，运行本机 Zotero，模拟服务响应，检查菜单、批量选择、识别失败、重复执行、两种附件关联及图文导出。第三个命令改用指定 PDF 和真实服务，识别结果写入项目的常规输出位置。两个测试都使用独立文库，自动选择导出目录，跳过系统文件夹选择对话框。测试文件和日志留在对应的临时目录中供排查。
 
-第四个命令在临时文库检查合成附件、识别状态和 Gemini Notebook 界面。默认测试使用模拟笔记本与模拟上传，覆盖搜索、明确选定目标、取消、切换格式、部分失败、停止后续和本机服务离线。设置环境变量 `MINERU_TEST_NOTEBOOK_LIST=1` 后再运行 `python zotero/test.py`，可以额外核对真实 CLI 的只读列表。此时测试关闭调试日志，上传仍使用模拟接口。
+第四个命令在临时文库检查合成附件、识别状态和 Gemini Notebook 界面。第五个命令需本机已安装 Gemini Notebook CLI，使用本地回环服务与模拟云端客户端。默认测试使用模拟笔记本与模拟上传，覆盖搜索、明确选定目标、取消、切换格式、部分失败、停止后续和本机服务离线。设置环境变量 `MINERU_TEST_NOTEBOOK_LIST=1` 后再运行 `python zotero/test.py`，可以额外核对真实 CLI 的只读列表。此时测试关闭调试日志，上传仍使用模拟接口。

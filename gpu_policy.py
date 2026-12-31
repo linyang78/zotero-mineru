@@ -124,6 +124,8 @@ class Policy:
         spike = False
         if not workers:
             own = 0
+            # A retired worker's large document peak is not a cold-start requirement.
+            self._peak = 0
         if own is not None and 0 <= own <= total - free and (not workers or own):
             external = total - free - own
             while self._samples and now - self._samples[0][0] > 2.5:

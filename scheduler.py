@@ -162,7 +162,7 @@ class Scheduler:
                 else "暂停" if self.paused else "等待资源" if not workers and self.pending
                 else "休眠" if not workers else "双实例" if len(workers) > 1
                 else "共享并发" if workers[0]["active"] > 1 else "单实例")
-        return dict(server_version="1.7.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
+        return dict(server_version="1.8.0", mode=mode, paused=self.paused, reason=self.reason, workers=workers,
                     completed=self.completed, failed=self.failed, remaining_seconds=self._remaining(),
                     memory=self.memory, verified_modes=list(self.profile), **self.settings)
 
@@ -293,16 +293,19 @@ class Scheduler:
             primary_peak_mib=self.profile.get("primary_peak_mib", 10752),
             secondary_peak_mib=self.profile.get("secondary_peak_mib", 12288))
         self.reason = "队列已暂停" if self.paused else decision.reason
+        if len(self.slots) > decision.limit:
+            # Either instance can finish first. Reclaim an idle one before interrupting work.
+            spare = next((s for s in reversed(self.slots) if not s.active), None)
+            if spare or decision.emergency:
+                self._retire(spare or self.slots[-1], force=decision.emergency)
+                return
         for slot in reversed(self.slots):
             idle = not slot.active and (self.paused or (not self.pending and not self.jobs.preparing))
             ttl = self.settings["idle_seconds" if slot.number == 1 else "secondary_idle_seconds"]
-            if slot.number > decision.limit and (decision.emergency or not slot.active):
-                self._retire(slot, force=decision.emergency)
-                return
             if idle and now - slot.last_used >= ttl:
                 self._retire(slot)
                 return
-        if self.paused or not ready or not decision.limit:
+        if self.paused or not ready or not decision.limit or len(active) >= 2:
             return
         if active and (heavy or not all(s.warm for s in self.slots)):
             self.reason = self.reason or ("复杂文档独占" if heavy else "正在加载模型")

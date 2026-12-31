@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, Queue
 from types import SimpleNamespace
@@ -220,6 +221,76 @@ class SchedulerTests(unittest.TestCase):
             self.assertIs(task.worker, primary)
             self.complete(task)
         self.assertTrue(self.jobs.wait(5))
+
+    def test_pressure_retires_idle_primary_when_second_is_busy(self):
+        self.s.profile = {"dual": True}
+        self.warm()
+        keys = self.queue_batch(["one", "two", "three", "four"])
+        a, b = self.take(keys[0]), self.take(keys[1])
+        self.assertTrue(self.monitor.dual.wait(5))
+        self.advance(1, external=1500)
+        self.complete(a)
+        self.assertTrue(a.worker.closed.wait(5))
+        self.assertFalse(a.worker.forced or b.worker.closed.is_set())
+        self.complete(b)
+        for key in keys[2:]:
+            task = self.take(key)
+            self.assertIs(task.worker, b.worker)
+            self.complete(task)
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_backlog_growth_does_not_combine_shared_and_dual(self):
+        self.s.profile = {"shared": True, "dual": True}
+        self.warm()
+        initial = self.queue_batch(["one", "two"])
+        first, second = map(self.take, initial)
+        self.assertIs(first.worker, second.worker)
+        extra = self.queue_batch(["three", "four"])
+        self.advance()
+        self.assertTrue(all(self.jobs.lookup(k)["status"] == "queued" for k in extra))
+        self.complete(first)
+        self.complete(second)
+        for key in extra:
+            self.complete(self.take(key))
+        self.assertTrue(self.jobs.wait(5))
+
+    def test_simultaneous_mixed_clients_share_one_job_per_document(self):
+        self.s.profile = {"shared": True}
+        self.warm()
+        self.s.control("pause", {})
+        papers = [self.root / f"simulated-{i}.pdf" for i in range(32)]
+        for i, path in enumerate(papers):
+            path.write_bytes(f"%PDF-{i}".encode())
+
+        def submit(index):
+            path = papers[index % len(papers)]
+            if (index // len(papers)) % 2:
+                job = self.jobs.submit_pdf(io.BytesIO(path.read_bytes()))
+            else:
+                job = self.jobs.submit(path, priority="interactive" if index % 2 else "batch")
+            return job["id"]
+
+        with ThreadPoolExecutor(16) as clients:
+            ids = list(clients.map(submit, range(16 * len(papers))))
+        self.s.cpu.submit(lambda: None).result(5)
+        self.assertEqual(ids, ids[:32] * 16)
+        self.assertEqual(len(set(ids)), 32)
+        self.assertEqual(len(list(self.jobs.output.glob(".pending-*"))), 32)
+        order = sorted(set(ids), key=lambda k: self.jobs.lookup(k)["position"])
+        self.assertEqual(set(order[:16]), set(ids[1:32:2]))
+        self.s.control("resume", {})
+        for i in range(0, len(order), 2):
+            first, second = map(self.take, order[i:i+2])
+            self.assertIs(first.worker, second.worker)
+            self.complete(second)
+            self.complete(first)
+        self.assertTrue(self.jobs.wait(5))
+        self.assertTrue(self.starts.empty())
+        self.assertFalse(list(self.jobs.output.glob(".pending-*")))
+        for key, paper in zip(ids, papers):
+            state = self.jobs.lookup(key)
+            self.assertEqual(state["status"], "done")
+            self.assertEqual(Path(state["markdown"]).read_bytes(), paper.read_bytes())
 
     def test_emergency_requeues_and_preserves_input(self):
         task = self.take(self.submit("urgent"))

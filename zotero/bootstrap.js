@@ -4,11 +4,11 @@ let menuID, toolsMenuID, busy = false;
 const PANE = 'mineru-local-settings';
 
 async function startup({ id }) {
-  function command(label, action) {
+  function command(label, en, action) {
     return {
       menuType: 'menuitem',
       onShowing(_, { menuElem, setEnabled, items }) {
-        menuElem.setAttribute('label', label);
+        menuElem.setAttribute('label', tr(label, en));
         setEnabled(!busy && items.length > 0);
       },
       onCommand(event, { items }) {
@@ -18,10 +18,10 @@ async function startup({ id }) {
   }
   menuID = Zotero.MenuManager.registerMenu({
     menuID: 'mineru-local-actions', pluginID: id, target: 'main/library/item',
-    menus: [command('MinerU 识别 PDF / CAJ（本地，跳过已有）', 'recognize'),
-            command('MinerU 导出 Markdown 和图片…', 'export'),
-            command('MinerU 上传到 Gemini Notebook…', 'notebook'),
-            command('MinerU 官方云端识别 PDF / CAJ…', 'cloud')]
+    menus: [command('MinerU 识别 PDF / CAJ（本地，跳过已有）', 'MinerU: Parse PDF / CAJ Locally (Skip Existing)', 'recognize'),
+            command('MinerU 导出 Markdown 和图片…', 'MinerU: Export Markdown and Images…', 'export'),
+            command('MinerU 上传到 Gemini Notebook…', 'MinerU: Upload to Gemini Notebook…', 'notebook'),
+            command('MinerU 官方云端识别 PDF / CAJ…', 'MinerU: Parse PDF / CAJ in the Cloud…', 'cloud')]
   });
   Zotero.MinerULocal = { initPreferences };
   await Zotero.PreferencePanes.register({
@@ -32,7 +32,7 @@ async function startup({ id }) {
     menuID: 'mineru-local-settings-menu', pluginID: id, target: 'main/menubar/tools',
     menus: [{
       menuType: 'menuitem',
-      onShowing(_, { menuElem }) { menuElem.setAttribute('label', 'MinerU 与 Gemini Notebook 设置…'); },
+      onShowing(_, { menuElem }) { menuElem.setAttribute('label', tr('MinerU 与 Gemini Notebook 设置…', 'MinerU and Gemini Notebook Settings…')); },
       onCommand() { return Zotero.Utilities.Internal.openPreferences(PANE); }
     }]
   });
@@ -97,25 +97,25 @@ async function request(route, token, path, priority, provider) {
     responseType: 'json', successCodes: false, anon: true, dontCache: true,
     followRedirects: false, timeout: 30000, errorDelayMax: 0
   }).catch(() => null);
-  if (!xhr?.status) throw new ServiceError('连不上本地服务，请先运行项目中的 start.cmd。');
-  if (xhr.status === 401 || xhr.status === 403) throw new ServiceError('本地令牌无效，请重启服务。');
-  if (xhr.status === 503) throw new ServiceError(xhr.response?.detail || '本地服务暂不可用。');
+  if (!xhr?.status) throw new ServiceError(tr('连不上本地服务，请先运行项目中的 start.cmd。', 'Cannot reach MinerU. Run start.cmd in the project folder.'));
+  if (xhr.status === 401 || xhr.status === 403) throw new ServiceError(tr('本地令牌无效，请重启服务。', 'Invalid local token. Restart the service.'));
+  if (xhr.status === 503) throw new ServiceError(serviceText(xhr.response?.detail) || tr('本地服务暂不可用。', 'Local service unavailable.'));
   if (xhr.status < 200 || xhr.status >= 300) {
-    throw new Error(xhr.response?.detail || 'HTTP ' + xhr.status);
+    throw new Error(serviceText(xhr.response?.detail) || 'HTTP ' + xhr.status);
   }
-  if (!xhr.response) throw new ServiceError('本地服务没有返回有效的 JSON。');
+  if (!xhr.response) throw new ServiceError(tr('本地服务没有返回有效的 JSON。', 'The local service returned invalid JSON.'));
   return xhr.response;
 }
 
 async function credentials(batch = {}) {
   const { status, scheduler, cloud } = await request('/health');
-  if (status === 'stopping') throw new ServiceError('本地服务正在停止，稍后请重新运行 start.cmd。');
-  if (status !== 'ok') throw new ServiceError('本地服务尚未就绪。');
-  if (batch.cloud && cloud?.model !== 'vlm') throw new ServiceError('当前服务不支持官方云端，请启动新版服务。');
+  if (status === 'stopping') throw new ServiceError(tr('本地服务正在停止，稍后请重新运行 start.cmd。', 'The service is stopping. Run start.cmd again once it has stopped.'));
+  if (status !== 'ok') throw new ServiceError(tr('本地服务尚未就绪。', 'The local service is not ready.'));
+  if (batch.cloud && cloud?.model !== 'vlm') throw new ServiceError(tr('当前服务不支持官方云端，请启动新版服务。', 'The local service does not support MinerU Cloud. Start the latest version.'));
   batch.scheduler = !!scheduler;
   const home = Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
   const token = await IOUtils.readUTF8(PathUtils.join(home, '.mineru-local', 'token')).catch(() => '');
-  if (!token.trim()) throw new ServiceError('未找到本地令牌，请先运行 start.cmd。');
+  if (!token.trim()) throw new ServiceError(tr('未找到本地令牌，请先运行 start.cmd。', 'Local token missing. Run start.cmd first.'));
   return token.trim();
 }
 
@@ -131,26 +131,26 @@ function priorityFor(count) {
 
 async function submitRecognition(source, batch) {
   if (source.libraryID !== Zotero.Libraries.userLibraryID) {
-    throw new Error('Zotero 仅允许在个人文库添加链接附件。');
+    throw new Error(tr('Zotero 仅允许在个人文库添加链接附件。', 'Linked attachments require your personal Zotero library.'));
   }
   const old = linked(source);
   const oldPath = old?.getFilePath();
   if (old && await fileVersion(await old.getFilePathAsync())) return false;
   const path = await source.getFilePathAsync();
   const version = await fileVersion(path);
-  if (!version) throw new Error('源文件缺失或为空，请先下载。');
+  if (!version) throw new Error(tr('源文件缺失或为空，请先下载。', 'Source file missing or empty. Download it first.'));
   batch.token ??= await credentials(batch);
-  if (!menuID || source.deleted || source.getFilePath() !== path) throw new Error('插件已停用或源附件已更改，请重试。');
+  if (!menuID || source.deleted || source.getFilePath() !== path) throw new Error(tr('插件已停用或源附件已更改，请重试。', 'The plugin was disabled or the attachment changed. Try again.'));
   if (batch.cloud) {
     const approved = batch.approved.get(source.id);
     if (!approved || approved.path !== path || approved.version !== version || await fileVersion(path) !== version) {
-      throw new Error('确认后源文件已变化，已取消这份上传。');
+      throw new Error(tr('确认后源文件已变化，已取消这份上传。', 'File changed after confirmation. Upload canceled.'));
     }
   }
   const job = await request('/jobs', batch.token, path, batch.scheduler ? batch.priority ?? 'interactive' : undefined,
     batch.cloud ? 'cloud' : undefined);
   if (!(typeof job.id === 'string' && job.id.trim()) && !Number.isSafeInteger(job.id)) {
-    throw new ServiceError('没有收到有效的任务编号。');
+    throw new ServiceError(tr('没有收到有效的任务编号。', 'The service returned an invalid task ID.'));
   }
   return { source, path, version, old, oldPath, job };
 }
@@ -161,44 +161,44 @@ async function checkRecognition(task, batch) {
   if (task.nextPoll || state.status === undefined) {
     const delay = (task.nextPoll ?? 0) - Date.now();
     if (delay > 0) await Zotero.Promise.delay(Math.min(delay, 1000));
-    if (!menuID) throw new ServiceError('插件已停用。');
+    if (!menuID) throw new ServiceError(tr('插件已停用。', 'Plugin disabled.'));
     state = await request('/jobs/' + encodeURIComponent(job.id), batch.token);
-    if (state.id !== undefined && state.id !== job.id) throw new ServiceError('识别任务编号不匹配。');
+    if (state.id !== undefined && state.id !== job.id) throw new ServiceError(tr('识别任务编号不匹配。', 'Task ID mismatch.'));
   }
   if ((state.provider ?? 'local') !== (batch.cloud ? 'cloud' : 'local')
       && !(state.status === 'done' && state.cached === true)) {
-    throw new ServiceError('识别方式与请求不匹配。');
+    throw new ServiceError(tr('识别方式与请求不匹配。', 'The returned processing mode does not match the request.'));
   }
   if (state.status === 'queued' || state.status === 'running') {
     const position = Number.isSafeInteger(state.position) && state.position > 0
-      ? '（第 ' + state.position + ' 位）' : '';
+      ? tr('（第 ' + state.position + ' 位）', ' (#' + state.position + ')') : '';
     task.running = state.status === 'running';
-    const details = [task.running ? '识别中' : '排队中' + position];
-    if (typeof state.wait_reason === 'string') details.push(state.wait_reason.trim());
-    if (Number.isSafeInteger(state.pages) && state.pages > 0) details.push(state.pages + ' 页');
-    if (typeof state.document_type === 'string') details.push(state.document_type.trim().slice(0, 12));
+    const details = [task.running ? tr('识别中', 'Parsing') : tr('排队中', 'Queued') + position];
+    if (typeof state.wait_reason === 'string') details.push(serviceText(state.wait_reason.trim()));
+    if (Number.isSafeInteger(state.pages) && state.pages > 0) details.push(state.pages + tr(' 页', state.pages === 1 ? ' page' : ' pages'));
+    if (typeof state.document_type === 'string') details.push(serviceText(state.document_type.trim().slice(0, 12)));
     const seconds = state.estimate_seconds;
     if (Number.isFinite(seconds) && seconds > 0) {
-      const duration = seconds < 120 ? Math.ceil(seconds) + ' 秒' : Math.round(seconds / 60) + ' 分钟';
-      details.push('预计识别 ' + duration + '（不含排队和冷启）');
+      const duration = seconds < 120 ? Math.ceil(seconds) + tr(' 秒', ' s') : Math.round(seconds / 60) + tr(' 分钟', ' min');
+      details.push(tr('预计识别 ' + duration + '（不含排队和冷启）', 'Est. ' + duration + ' (excluding queue and startup)'));
     }
     task.message = details.filter(Boolean).join(' · ');
     task.nextPoll = Date.now() + 1000;
     return null;
   }
-  if (state.status === 'error') throw new Error(state.error || '识别失败。');
-  if (state.status !== 'done') throw new ServiceError('未知的任务状态。');
+  if (state.status === 'error') throw new Error(serviceText(state.error) || tr('识别失败。', 'Parsing failed.'));
+  if (state.status !== 'done') throw new ServiceError(tr('未知的任务状态。', 'Unknown task status.'));
 
   const file = state.markdown;
   if (typeof file !== 'string' || !/^[a-z]:[\\/].+\.md$/i.test(file) || !await fileVersion(file)) {
-    throw new Error('找不到本地 Markdown。');
+    throw new Error(tr('找不到本地 Markdown。', 'Local Markdown file not found.'));
   }
   if (!menuID || source.deleted || source.getFilePath() !== path || await fileVersion(path) !== version) {
-    throw new Error('插件已停用或源附件已更改，请重试。');
+    throw new Error(tr('插件已停用或源附件已更改，请重试。', 'The plugin was disabled or the attachment changed. Try again.'));
   }
   if (linked(source) !== old || old?.getFilePath() !== oldPath
       || (oldPath && oldPath !== file && await fileVersion(oldPath))) {
-    throw new Error('识别期间 Markdown 关联已更改，已保留现有链接。');
+    throw new Error(tr('识别期间 Markdown 关联已更改，已保留现有链接。', 'The Markdown attachment changed during parsing. Its current link was preserved.'));
   }
   if (old) {
     await old.relinkAttachmentFile(file);
@@ -235,7 +235,7 @@ async function recognize(source, batch, report) {
 
 async function exportMarkdown(md, folder) {
   const path = await md.getFilePathAsync();
-  if (!await fileVersion(path)) throw new Error('Markdown 已丢失或为空，请重新识别。');
+  if (!await fileVersion(path)) throw new Error(tr('Markdown 已丢失或为空，请重新识别。', 'Markdown missing or empty. Parse the source again.'));
   const name = md.getField('title').replace(MARKER, '').replace(/\.(pdf|caj)$/i, '');
   const stem = Zotero.File.truncateFileName(Zotero.File.getValidFileName(name), 80);
   const dir = Zotero.File.pathToFile(PathUtils.join(folder, stem + ' [' + sourceKey(md) + ']'));
@@ -243,8 +243,8 @@ async function exportMarkdown(md, folder) {
   const hasImages = await IOUtils.exists(images);
   if (hasImages) {
     const assets = Zotero.File.pathToFile(images);
-    if (!assets.isDirectory() || assets.isSymlink()) throw new Error('images 不是本地图片目录。');
-    if (assets.contains(dir)) throw new Error('请选择原图片目录以外的导出位置。');
+    if (!assets.isDirectory() || assets.isSymlink()) throw new Error(tr('images 不是本地图片目录。', 'The images path is not a local folder.'));
+    if (assets.contains(dir)) throw new Error(tr('请选择原图片目录以外的导出位置。', 'Choose a destination outside the original images folder.'));
   }
   dir.createUnique(Components.interfaces.nsIFile.DIRECTORY_TYPE, 0o755);
   if (hasImages) {
@@ -257,7 +257,7 @@ async function exportMarkdown(md, folder) {
 async function chooseExportFolder(window) {
   const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs');
   const fp = new FilePicker();
-  fp.init(window, '选择 Markdown 导出目录', fp.modeGetFolder);
+  fp.init(window, tr('选择 Markdown 导出目录', 'Choose a Markdown export folder'), fp.modeGetFolder);
   return await fp.show() === fp.returnOK ? fp.file : null;
 }
 
@@ -270,7 +270,7 @@ async function run(window, items, action) {
     const exporting = action === 'export';
     const files = selection(items, exporting);
     if (!files.length) {
-      window.alert(exporting ? '请先用 MinerU 识别所选论文。' : '没有选中含 PDF 或 CAJ 的条目。');
+      window.alert(exporting ? tr('请先用 MinerU 识别所选论文。', 'Parse the selected papers with MinerU first.') : tr('没有选中含 PDF 或 CAJ 的条目。', 'Select items with a PDF or CAJ attachment.'));
       return;
     }
     const batch = { priority: priorityFor(files.length), cloud: action === 'cloud' };
@@ -288,17 +288,18 @@ async function run(window, items, action) {
           names.push(source.attachmentFilename);
         }
       }
-      if (!names.length) return window.alert('没有需要上传的本机文件。已有结果会跳过，仅支持个人文库。');
-      if (!window.confirm('使用 MinerU 官方云端 VLM 识别这 ' + names.length + ' 份文件？\n\n' +
-        names.join('\n') + '\n\n未命中缓存的文件将上传至 mineru.net，可能消耗额度。CAJ 会先在本机转为 PDF。' +
-        '请确认有权上传。取消不会发送文件。')) return;
+      if (!names.length) return window.alert(tr('没有需要上传的本机文件。已有结果会跳过，仅支持个人文库。', 'No local files need uploading. Existing results are skipped. Only personal libraries are supported.'));
+      if (!window.confirm(tr('使用 MinerU 官方云端 VLM 识别这 ' + names.length + ' 份文件？',
+        'Use MinerU Cloud VLM to parse the selected files (' + names.length + ')?') + '\n\n' +
+        names.join('\n') + '\n\n' + tr('未命中缓存的文件将上传至 mineru.net，可能消耗额度。CAJ 会先在本机转为 PDF。请确认有权上传。取消不会发送文件。',
+          'Uncached files will be uploaded to mineru.net and may use your quota. CAJ files are converted to PDF locally first. Confirm that you have permission to upload. Cancel to send nothing.'))) return;
     }
     const folder = exporting && await chooseExportFolder(window);
     if (exporting && !folder) return;
     progress = new Zotero.ProgressWindow({ window, closeOnClick: false });
     progress.show();
-    const line = new progress.ItemProgress('attachment', '准备中…');
-    const label = exporting ? '导出' : batch.cloud ? '官方云端识别' : '本地识别';
+    const line = new progress.ItemProgress('attachment', tr('准备中…', 'Preparing…'));
+    const label = exporting ? tr('导出', 'Export') : batch.cloud ? tr('官方云端识别', 'Cloud parsing') : tr('本地识别', 'Local parsing');
     const waiting = [];
     let ok = 0, skipped = 0, cached = 0, next = 0;
     const failures = [];
@@ -311,7 +312,7 @@ async function run(window, items, action) {
       let task = poll ? waiting.shift() : null;
       const file = task ? task.source : files[next++];
       const completed = ok + skipped + failures.length;
-      progress.changeHeadline('MinerU ' + label + ' · 已处理 ' + completed + '/' + files.length);
+      progress.changeHeadline('MinerU ' + label + tr(' · 已处理 ', ' · Processed ') + completed + '/' + files.length);
       if (active) line.setText(active.message + ' · ' + active.source.attachmentFilename);
       else line.setText(exporting ? file.getField('title') : file.attachmentFilename);
       line.setProgress(100 * completed / files.length);
@@ -339,9 +340,9 @@ async function run(window, items, action) {
       }
     }
     line.setProgress(100);
-    const reuse = cached ? '（复用缓存 ' + cached + '）' : '';
-    line.setText('成功 ' + ok + reuse + '，已有 ' + skipped + '，未完成 ' + (files.length - ok - skipped));
-    progress.changeHeadline('MinerU ' + label + '结束');
+    const reuse = cached ? tr('（复用缓存 ' + cached + '）', ' (' + cached + ' cached)') : '';
+    line.setText(tr('成功 ', 'Completed ') + ok + reuse + tr('，已有 ', ', skipped ') + skipped + tr('，未完成 ', ', incomplete ') + (files.length - ok - skipped));
+    progress.changeHeadline('MinerU ' + label + tr('结束', ' complete'));
     if (failures.length && menuID) window.alert(failures.slice(0, 8).join('\n') + (failures.length > 8 ? '\n…' : ''));
   }
   catch (err) {

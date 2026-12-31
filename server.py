@@ -147,7 +147,7 @@ if __name__ == "__main__":
         raise RuntimeError("本机令牌异常，请检查 " + str(TOKEN))
     jobs = Jobs(ROOT / "outputs", config_path=ROOT / ".local" / "scheduler.json")
     gpu = jobs.scheduler.monitor.name
-    print(f"MinerU Local | {gpu} | http://127.0.0.1:18765", flush=True)
+    print(f"Zotero MinerU | {gpu} | http://127.0.0.1:18765", flush=True)
     app = create_app(jobs, token, gpu)
     config = uvicorn.Config(app, host="127.0.0.1", port=18765, access_log=False, proxy_headers=False)
     app.state.server = uvicorn.Server(config)

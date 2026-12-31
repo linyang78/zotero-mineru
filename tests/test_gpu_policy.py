@@ -55,6 +55,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(self.decide(5).limit, 1)
         self.assertEqual(self.decide(9, memory(21000)).limit, 2)
 
+    def test_retired_worker_peak_does_not_prevent_future_cold_starts(self):
+        # A large scan filled VRAM. Its worker exited, leaving room for a normal paper.
+        self.assertTrue(self.decide(0, memory(1800, 25000)).emergency)
+        for second in range(1, 30):
+            decision = self.decide(second, memory(26800, 0), workers=0, active=0)
+            self.assertEqual(decision.limit, 0)
+        decision = self.decide(30, memory(26800, 0), workers=0, active=0)
+        self.assertEqual(decision.limit, 1)
+
     def test_exact_dual_budget_and_backlog(self):
         self.decide(0)
         minimum = 5120 + 12288 + (10752 - 10000)

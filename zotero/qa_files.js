@@ -475,8 +475,31 @@ async function qaFiles(window, root, check) {
     credentials = original.credentials;
     request = async () => ({status:'ok',scheduler:{}});
     check((await error(credentials({cloud:true}))).includes('不支持官方云端'), 'F65', '旧服务不可静默改用其他方式');
+    Zotero.Prefs.set('mineruLocal.language', 'en');
+    const popup = window.document.createXULElement('menupopup');
+    Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {
+      skipGrouping:true, getContext:() => ({items:[changedSource]})
+    });
+    popup.dispatchEvent(new window.Event('popupshowing'));
+    const labels = [...popup.querySelectorAll('menuitem[label^="MinerU"]')].map(node => node.getAttribute('label'));
+    check(labels.length === 4 && labels.every(text => !/\p{Script=Han}/u.test(text)) &&
+      labels.some(text => text.includes('Upload to Gemini Notebook')), 'F66', '四个右键菜单按当前语言切换到英文');
+    popup.dispatchEvent(new window.Event('popuphidden'));
+    window.confirm = text => { consent = text; return false; };
+    request = () => { throw new Error('unexpected submission'); };
+    await run(window, [changedSource], 'cloud');
+    check(consent.includes('changed-cloud.pdf') && consent.includes('mineru.net') && consent.includes('permission')
+      && consent.includes('Cancel to send nothing.'), 'F67', '英文云端确认保留文件、目的地、授权和取消提示');
+    const english = {job:{id:'en', status:'queued', position:2, wait_reason:'正在加载模型',
+      pages:15, document_type:'公式密集', estimate_seconds:24.08}};
+    await checkRecognition(english, {});
+    check(english.message === 'Queued (#2) · Loading model · 15 pages · Formula-heavy · Est. 25 s (excluding queue and startup)',
+      'F68', '英文识别进度翻译中文服务的队列、显存和文档成本信息');
+    check((await error(checkRecognition({job:{id:'en',status:'error',error:'文件为空。'}}, {}))) === 'The file is empty.',
+      'F69', '已知中文服务错误转换成英文');
   }
   finally {
+    Zotero.Prefs.set('mineruLocal.language', 'zh-CN');
     credentials = original.credentials;
     request = original.request;
     window.alert = original.alert;
