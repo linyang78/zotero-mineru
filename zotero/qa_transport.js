@@ -32,6 +32,32 @@ async function qaTransport(window, root, check) {
   const book = '12345678-1111-4111-8111-000000000001';
   const books = await nlm(['notebook','list']);
   check(books[0]?.id === book && books[0].title === '合成测试', 'C01', '实际 CLI 解析模拟客户端笔记本列表和中文输出');
+  const account = { profile: '' };
+  const fingerprint = await notebookAccount(account);
+  check(account.profile === 'synthetic-qa' &&
+    fingerprint === '83cc8c93422746a1f67afbdd5fef66dc5276903a529a8a6c8edbf7744e3701c9',
+    'C10', 'CLI 检查确定默认配置名和小写账号摘要');
+  check(await notebookAccount({profile:'qa-alias'}) === fingerprint &&
+    await notebookAccount({profile:'qa-two'}) !== fingerprint,
+    'C11', '同一账号跨配置匹配，不同账号分离');
+  for (const profile of ['qa-expired', 'qa-missing']) {
+    const failure = await error(notebookAccount({profile}));
+    check(failure instanceof NotebookError && !failure.message.includes('@'), 'C-' + profile,
+      '登录失效或账号缺失时阻止同步且不显示账号');
+  }
+  const created = await createNotebook('  新建 合成笔记本  ', account);
+  check(created.id === book && created.title === '新建 合成笔记本' && created.source_count === 0,
+    'C12', '模拟创建通过 CLI 接收指定配置、返回 notebook_id 与中文标题');
+  const sources = await notebookSources(book, account);
+  const sid = '98765432-1111-4111-8111-000000000002';
+  check(sources.length === 1 && sources[0].id === sid && sources[0].status === 2 && sources[0].title === '合成.md',
+    'C13', 'CLI 来源列表按数字状态筛选就绪项，保留来源编号与标题');
+  const notes = await nlm(['note','list',book], account);
+  check(notes.notebook_id === book && notes.count === 1 && notes.notes[0].content === 'complete note',
+    'C14', '仅验证模拟笔记列表的命令和完整内容字段');
+  const answer = await nlm(['notebook','query',book,'Question?','--source-ids',sid], account);
+  check(answer.answer === 'Synthetic answer' && answer.sources_used[0] === sid &&
+    answer.conversation_id === 'mock-conversation', 'C15', '仅验证模拟提问的来源参数与回答字段');
   for (const ext of ['md','pdf']) {
     const name = '合成 论文 & 中文 (1) – #1.' + ext;
     const local = PathUtils.join(root, 'test.' + ext);

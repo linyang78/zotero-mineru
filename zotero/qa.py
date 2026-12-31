@@ -90,7 +90,8 @@ def instrument_transport(script, url):
         "PathUtils.join(home, '.mineru-local', 'token')": "PathUtils.join(fixture.root, 'token')",
         "const command = await findCLI(options.path);":
             "const command = args[0] === 'missing' ? fixture.missing : fixture.python;",
-        "arguments: login ? args : [...args, '--json']": "arguments: [fixture.fake, fixture.root, ...args, '--json']",
+        "arguments: login ? args : [...args, '--json']":
+            "arguments: [fixture.fake, fixture.root, ...args, ...(login ? [] : ['--json'])]",
         "listing ? 90000 : 660000": "args[0] === 'sleep' ? 300 : 30000",
     }
     for old, new in changes.items():
@@ -112,7 +113,7 @@ def run(mode):
         before = [digest(p) for p in inputs]
         scripts.append("qa_gpu.js")
     elif mode == "offline":
-        scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js"])
+        scripts.extend(["qa_files.js", "qa_notebook.js", "qa_tasks.js", "qa_sync.js"])
     elif mode == "ui":
         scripts.append("qa_ui.js")
     elif mode == "transport":

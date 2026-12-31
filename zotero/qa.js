@@ -27,6 +27,7 @@ Zotero.uiReadyPromise.then(async () => {
       await qaFiles(window, root, check);
       await qaNotebook(window, root, check);
       await qaTasks(window, root, check);
+      await qaSync(window, root, check);
     }
   }
   catch (e) {

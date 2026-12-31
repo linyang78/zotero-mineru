@@ -23,7 +23,7 @@ async function testNotebook(window, command) {
     if (args[0] === 'notebook' && args[1] === 'list') return books;
     if (args[0] !== 'source' || args[1] !== 'add') throw new Error('Unexpected CLI operation');
     uploads.push(args);
-    if (uploads.length === 1) throw new Error('Simulated single upload failure');
+    if (uploads.length === 1) throw Object.assign(new Error('Simulated single upload failure'), {retryable:true});
     return {source_id: '33333333-3333-4333-8333-333333333333'};
   };
   async function open() {
@@ -40,9 +40,11 @@ async function testNotebook(window, command) {
     await open();
     checks()[0].click();
     change('format', 'pdf');
+    await waitFor(() => notebookDialog.dataset.preview === 'ready', 'PDF preview');
     await waitFor(() => checks().length === 1, 'PDF selection without CAJ');
     if (checks()[0].checked || !find('upload').disabled) throw new Error('Excluded paper selected again');
     change('format', 'md');
+    await waitFor(() => notebookDialog.dataset.preview === 'ready', 'Markdown preview');
     if (checks()[0].checked || !checks()[1].checked) throw new Error('Lost file selection');
     find('all').click();
     if (![...checks()].every(c => c.checked)) throw new Error('Select all failed');
@@ -67,6 +69,7 @@ async function testNotebook(window, command) {
     await command(2, async () => {
       await open();
       change('format', mode);
+      await waitFor(() => !find('upload').disabled && notebookDialog.dataset.preview === 'ready', 'upload preview');
       find('upload').click();
       if (stop) find('cancel').click();
       await waitFor(() => find('cancel')?.textContent === '关闭', 'batch completion');
@@ -148,7 +151,12 @@ async function smoke() {
   const window = Zotero.getMainWindow();
   const alerts = [];
   window.alert = text => alerts.push(text);
+  notebookSources = async () => [];
+  let account = 0;
+  notebookAccount = async () => String(account).padStart(64, '0');
   async function command(index = 0, interact) {
+    // Each smoke case starts with a fresh mock account. Dedicated tests reuse receipts.
+    account++;
     const popup = window.document.createXULElement('menupopup');
     Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {
       skipGrouping: true, getContext: () => ({ items: selected })
@@ -177,6 +185,7 @@ async function smoke() {
       if (posted || !get('files').textContent.includes('先识别再上传')) throw new Error('Unexpected early recognition');
       get('list').value = book;
       get('list').dispatchEvent(new window.Event('change'));
+      await waitFor(() => !get('upload').disabled, 'recognition preview');
       get('upload').click();
       await waitFor(() => get('files').textContent.includes('排队中（第 2 位） · 暂停调度'), 'queue status');
       await waitFor(() => get('files').textContent.includes('识别中'), 'running job');

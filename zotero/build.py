@@ -52,7 +52,8 @@ def build(target=XPI, *, release=False):
     with ZipFile(target, "w") as archive:
         for name in ("manifest.json", "preferences.xhtml"):
             write(archive, name, (HERE / name).read_text(encoding="utf-8"))
-        scripts = ("language.js", "bootstrap.js", "notebook.js", "settings.js", "components.js", "installer.js", "tasks.js")
+        scripts = ("language.js", "bootstrap.js", "notebook.js", "sync.js", "settings.js",
+                   "components.js", "installer.js", "tasks.js")
         write(archive, "bootstrap.js", installer + "\n".join(
             (HERE / name).read_text(encoding="utf-8") for name in scripts))
 

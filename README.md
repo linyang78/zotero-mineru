@@ -72,6 +72,14 @@ nlm notebook list --json
 
 Complete Google authentication in your own browser. Existing users can keep their current CLI installation and profile. The extension searches the user-local bin directory and then PATH. You can also select the executable in the settings pane. The CLI is community-maintained and its behavior may change as Google updates its services.
 
+### Incremental uploads
+
+In **Upload to Gemini Notebook**, select or create a notebook. **Bind Collection** remembers the target for the current Zotero collection and CLI account. It never schedules an upload. Review the target, format and files before clicking **Upload**. Changes are added as new sources. Existing remote sources are never replaced. Identical content in two collections counts once for the same account, notebook and format.
+
+The extension checks the CLI profile and hashes the account email and file contents locally. If the CLI cannot confirm the account, check your profile and sign in again. Keep the private `zotero-mineru-sync.json` in your Zotero profile. It stores hashes, bindings and source IDs. Earlier versions and other profiles have no matching records. The CLI reports IDs, titles and status. It cannot detect edits that leave all three unchanged.
+
+Use **Retry file** for a confirmed failure. If a source was renamed, removed or still processing, or if an upload timed out, check the destination first. Unconfirmed files are blocked from automatic resubmission. **Stop after current file** leaves submitted work in place.
+
 ## Use the context menu
 
 | Command in Zotero | Behavior |
